@@ -39,7 +39,7 @@ function matchPerson_(name, phone, role) {
   if (!name || !phone) return null;
   var hits = rows_('人員').filter(function (p) {
     return p['啟用'] === '是' && normName_(p['姓名']) === name && normPhone_(p['手機']) === phone &&
-      rows_('身分').some(function (r) { return r['人員編號'] === p['人員編號'] && r['身分'] === role; });
+      rows_('身分').some(function (r) { return r['人員編號'] === p['人員編號'] && r['身分'] === role && r['核准狀態'] !== RETIRED; });
   });
   return hits.length === 1 ? hits[0] : null;
 }
@@ -163,7 +163,7 @@ function canHandle_(role, app) {
 /** 可對應的名單：同身分、同區、啟用中；尚未綁定，或已綁定的就是申請人本人。 */
 function candidates_(role, app) {
   return rows_('身分').filter(function (r) {
-    if (r['身分'] !== app['申請身分']) return false;
+    if (r['身分'] !== app['申請身分'] || r['核准狀態'] === RETIRED) return false;
     if (role['身分'] !== ROLE.ADMIN && !covers_(role, r)) return false;
     var p = find_('人員', '人員編號', r['人員編號']);
     return p && p['啟用'] === '是' && (!p['LINE編號'] || p['LINE編號'] === app['LINE編號']);
@@ -241,7 +241,7 @@ function searchPeople_(req) {
     items: rows_('人員').filter(function (p) { return normName_(p['姓名']).indexOf(q) >= 0; }).slice(0, 20).map(function (p) {
       return {
         id: p['人員編號'], name: p['姓名'], phone: p['手機'], area: [p['區協會'], p['督導區']].filter(String).join('・'),
-        roles: rows_('身分').filter(function (r) { return r['人員編號'] === p['人員編號']; }).map(function (r) { return r['身分']; }),
+        roles: rows_('身分').filter(function (r) { return r['人員編號'] === p['人員編號']; }).map(function (r) { return r['身分'] + (r['核准狀態'] === RETIRED ? '（已卸任）' : ''); }),
         bound: !!p['LINE編號'], active: p['啟用'] === '是'
       };
     })

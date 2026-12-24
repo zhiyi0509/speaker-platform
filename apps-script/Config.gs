@@ -3,6 +3,7 @@ var ROLE = { SPEAKER: '宣講員', CHAIR: '分會會長', MASTER: '輔導法師'
 var APPROVED = '已核准';
 var PENDING = '待核准';
 var REJECTED = '已拒絕';
+var RETIRED = '已卸任';   // 換會長後，原會長的會長身分
 
 var SESSION_DAYS = 30;        // 登入後多久要重新登入
 var TICKET_MINUTES = 30;      // 第一次登入填資料的時限

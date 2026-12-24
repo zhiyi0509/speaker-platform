@@ -63,7 +63,7 @@ function checkRows_(role, rows, month) {
   if (!Array.isArray(rows) || !rows.length) throw appError_('INPUT', '沒有可以上傳的場次。');
   if (rows.length > MAX_ROWS) throw appError_('INPUT', '一次最多 ' + MAX_ROWS + ' 筆，請分次上傳。');
   var mine = rows_('分會').filter(function (b) { return covers_(role, b); });
-  var exist = {}, groups = {}, today = today_();
+  var exist = {}, groups = {}, today = today_(), chairs = chairMap_();
   activeSessions_().forEach(function (s) { exist[[s['分會編號'], s['日期'], s['時間']].join('|')] = 1; });
 
   var out = rows.map(function (r) {
@@ -83,7 +83,7 @@ function checkRows_(role, rows, month) {
     if (!v.date) v.errors.push('請填寫日期'); else if (v.date < today) v.errors.push('日期已經過了');
     if (!v.time) v.errors.push('請填寫時間');
     if (!v.place) v.errors.push('請填寫地點');
-    if (b) { var c = chairInfo_(b['分會編號']); v.chair = c ? c['姓名'] : ''; if (!c) v.warn = '名單上還沒有這個分會的會長'; }
+    if (b) { var c = chairs[b['分會編號']]; v.chair = c ? c['姓名'] : ''; if (!c) v.warn = '名單上還沒有這個分會的會長'; }
     if (!v.errors.length) {
       var k = [v.branchId, v.date, v.time].join('|');
       v.dup = !!exist[k];
@@ -105,13 +105,33 @@ function checkRows_(role, rows, month) {
   return out;
 }
 
-/** 會長資料以名單為準；停用的人不帶入。 */
-function chairInfo_(branchId) {
-  var r = rows_('身分').filter(function (x) {
-    var p = x['身分'] === ROLE.CHAIR && x['分會編號'] === branchId && find_('人員', '人員編號', x['人員編號']);
-    return p && p['啟用'] === '是';
-  }).pop();
-  return r ? find_('人員', '人員編號', r['人員編號']) : null;
+/** 每個分會目前的會長。以名單為準；已卸任或停用的不算。 */
+function chairMap_() {
+  var people = {}, map = {};
+  rows_('人員').forEach(function (p) { if (p['啟用'] === '是') people[p['人員編號']] = p; });
+  rows_('身分').forEach(function (r) {
+    if (r['身分'] === ROLE.CHAIR && r['核准狀態'] !== RETIRED && people[r['人員編號']]) map[r['分會編號']] = people[r['人員編號']];
+  });
+  return map;
+}
+
+/**
+ * 換會長或會長換手機後，更新今天以後的場次，並通知已認領的宣講員。
+ * 已過日期的場次保留當時的會長；沒有新會長時也先保留原本的資料。
+ */
+function syncChairs_() {
+  var chairs = chairMap_(), today = today_(), told = {};
+  activeSessions_().forEach(function (s) {
+    var c = chairs[s['分會編號']];
+    if (!c || s['日期'] < today || (s['會長姓名'] === c['姓名'] && s['會長電話'] === c['手機'])) return;
+    var who = s['認領人編號'], changed = { '會長姓名': c['姓名'], '會長電話': c['手機'] };
+    if (who) changed['更新時間'] = now_();
+    update_('場次', s, changed);
+    if (who && !told[who + s['分會編號']]) {
+      told[who + s['分會編號']] = 1;
+      notify_([who], branchOf_(s)['分會'] + '的會長聯絡資料已更新，現在的會長是 ' + c['姓名'] + '，請到「我的認領」查看電話。', s);
+    }
+  });
 }
 
 function checkUpload_(req) { return { items: checkRows_(uploadRole_(req), req.rows, req.month) }; }
@@ -124,10 +144,10 @@ function publish_(req) {
     if (items.some(function (v) { return v.errors.length; })) return { published: 0, items: items };
     var openAt = String(req.openAt || '').replace('T', ' ').slice(0, 16);
     if (openAt && !/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}$/.test(openAt)) throw appError_('INPUT', '開放時間格式不正確。');
-    var joint = {};
+    var joint = {}, chairs = chairMap_();
     var add = items.filter(function (v) { return !v.dup; });
     insertMany_('場次', add.map(function (v) {
-      var c = chairInfo_(v.branchId) || {};
+      var c = chairs[v.branchId] || {};
       if (v.joint && !joint[v.joint]) joint[v.joint] = newId_('J');
       return {
         '場次編號': newId_('S'), '聯合場次編號': v.joint ? joint[v.joint] : '', '分會編號': v.branchId,

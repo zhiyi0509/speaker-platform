@@ -27,7 +27,7 @@ function listSessions_(req) {
   var role = requireRole_(person, req.roleId);
   var speaker = role['身分'] === ROLE.SPEAKER;
   var now = now_(), today = today_();
-  var branches = {}, names = {}, joint = {}, groups = {}, ix = resultIndex_();
+  var branches = {}, names = {}, joint = {}, groups = {}, ix = resultIndex_(), chairs = chairMap_();
   rows_('分會').forEach(function (b) { branches[b['分會編號']] = b; });
   rows_('人員').forEach(function (p) { names[p['人員編號']] = p; });
   var all = activeSessions_().filter(function (s) { return branches[s['分會編號']]; });
@@ -55,7 +55,12 @@ function listSessions_(req) {
       past: s['日期'] < today
     };
     // 宣講員認領之前，連資料都不送到手機，不是只在畫面隱藏。
-    if (!speaker || mine) { v.chair = s['會長姓名']; v.chairPhone = s['會長電話']; }
+    if (!speaker || mine) {
+      // 今天以後的場次直接看名單，直接在「人員」分頁改電話也會立即反映。
+      var c = s['日期'] >= today && chairs[s['分會編號']];
+      v.chair = c ? c['姓名'] : s['會長姓名'];
+      v.chairPhone = c ? c['手機'] : s['會長電話'];
+    }
     if (!speaker) {
       v.speakerPhone = who ? who['手機'] : '';
       v.openAt = s['開放時間'] > now ? s['開放時間'] : '';
@@ -87,6 +92,7 @@ function claim_(req) {
       if (s['開放時間'] > now) throw appError_('GONE', '這一場還沒有開放認領。');
     });
     assertFree_(person, group);
+    syncChairs_();
     setSpeaker_(group, person['人員編號']);
     notify_(chairsOf_(group), person['姓名'] + ' 已認領：' + groupText_(group), group[0]);
     return {};

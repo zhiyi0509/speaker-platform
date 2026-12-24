@@ -198,7 +198,7 @@
   function home(msg) {
     var others = me.roles.filter(function (r) { return !role || r.id !== role.id; });
     show(top(), h('h1', {}, '宣講認領平台'), msg ? h('div', { class: 'info', role: 'status' }, msg) : null,
-      role ? h('p', {}, h('span', { class: 'tag' }, role.role + '・' + role.scope)) : h('p', {}, '您的身分還在等候核准。'),
+      role ? h('p', {}, h('span', { class: 'tag' }, role.role + '・' + role.scope)) : h('p', {}, me.waiting.length ? '您的身分還在等候核准。' : '您目前沒有使用中的身分，如有疑問請聯絡管理員。'),
       role && role.role === '宣講員' && me.unfilled ? h('div', { class: 'info' }, '您有 ' + me.unfilled + ' 場宣講還沒填紀錄。', btn('去填寫', function () { run(function () { return sessions('mine'); }); }, 'p')) : null,
       role ? btn(role.role === '宣講員' ? '📅 認領場次' : '📅 看場次', function () { run(function () { return sessions('open'); }); }, 'p') : null,
       role && role.role === '宣講員' ? btn('🙋 我的認領', function () { run(function () { return sessions('mine'); }); }) : null,

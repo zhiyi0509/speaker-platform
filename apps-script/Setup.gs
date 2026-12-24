@@ -104,6 +104,7 @@ function importRoster_() {
   rows_('分會').forEach(function (b) { branches[[b['區協會'], b['督導區'], b['分會']].join('|')] = b; });
 
   var newPeople = [], newRoles = [], newBranches = [], results = [];
+  var chairs = chairMap_(), named = {};   // named：這次匯入已指定會長的分會
   rows_('名單匯入').forEach(function (x) {
     if (x['匯入結果'].indexOf('完成') === 0) return;
     var name = normName_(x['姓名']), phone = normPhone_(x['手機']), role = x['身分'];
@@ -124,8 +125,22 @@ function importRoster_() {
       }
       branchId = branches[bk]['分會編號'];
     }
+    // 每個分會一位會長；同一次匯入出現兩位不同的人，可能是填錯，不自動判斷。
+    var now = chairs[branchId];
+    if (branchId && named[branchId] && named[branchId] !== name + '|' + phone) {
+      bad++;
+      results.push([x, '問題：這個分會在名單上有兩位會長，請只留一位']);
+      return;
+    }
+    if (branchId) named[branchId] = name + '|' + phone;
+    var note = '';
     var pk = personKey(name, phone, x['區協會'], x['督導區']);
     var p = people[pk];
+    if (!p && now && normName_(now['姓名']) === name) {   // 同一位會長換手機
+      p = people[pk] = now;
+      update_('人員', now, { '手機': phone });
+      note = '（已更新會長手機）';
+    }
     if (!p) {
       p = people[pk] = {
         '人員編號': newId_('P'), '姓名': name, '手機': phone, '職稱': x['職稱'], 'Email': x['Email'],
@@ -138,13 +153,24 @@ function importRoster_() {
       '核准狀態': role === ROLE.SPEAKER ? APPROVED : PENDING
     };
     var rk = roleKey(p['人員編號'], r);
-    if (roles[rk]) { results.push([x, '完成（名單上已有，略過）']); }
-    else { roles[rk] = r; newRoles.push(r); results.push([x, phone ? '完成' : '完成（沒有手機，登入時需法師確認）']); }
+    if (branchId && now && now !== p) {   // 換會長：原會長不再看得到這個分會的資料
+      Object.keys(roles).forEach(function (k) {
+        var o = roles[k];
+        if (o['分會編號'] === branchId && o['身分'] === ROLE.CHAIR && o['人員編號'] !== p['人員編號'] && o['核准狀態'] !== RETIRED) {
+          update_('身分', o, { '核准狀態': RETIRED });
+        }
+      });
+      note = '（已取代原會長 ' + now['姓名'] + '）';
+    }
+    if (roles[rk] && roles[rk]['核准狀態'] === RETIRED) update_('身分', roles[rk], { '核准狀態': PENDING, '核准人': '', '核准時間': '' });
+    if (roles[rk]) { results.push([x, '完成' + (note || '（名單上已有，略過）')]); }
+    else { roles[rk] = r; newRoles.push(r); results.push([x, phone ? '完成' + note : '完成（沒有手機，登入時需法師確認）']); }
     done++;
   });
   insertMany_('分會', newBranches);
   insertMany_('人員', newPeople);
   insertMany_('身分', newRoles);
+  syncChairs_();
   writeResults_(results);
   return { done: done, bad: bad };
 }
