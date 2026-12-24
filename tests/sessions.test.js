@@ -15,15 +15,21 @@ test('認領：只有一位成功，認領後才看得到會長電話，會長�
   assert.equal(a.north.call('claim', { id: free(a.li, '清涼分會').id }).code, 'FORBIDDEN');
 });
 
-test('取消：第 7 天可以、第 6 天不行；重新開放並通知、寄信', () => {
+test('取消：開講前隨時可以，開講後不行；重新開放並通知、寄信', () => {
   const a = setup();
   ok(a.north.call('saveEmail', { email: 'master@example.com' }));
   assert.equal(a.north.call('saveEmail', { email: 'a@b.c,d@e.f' }).code, 'INPUT');
-  ok(a.north.call('publish', { rows: [row(a, { date: a.day(7), time: '09:00' }), row(a, { date: a.day(6), time: '09:00' })] }));
+  ok(a.north.call('publish', { rows: [row(a, { date: a.day(7), time: '09:00' }), row(a, { date: a.day(1), time: '09:00' })] }));
   const at = n => a.wang.list().find(s => s.date === a.day(n) && s.time === '09:00');
-  ok(a.wang.call('claim', { id: at(7).id })); ok(a.wang.call('claim', { id: at(6).id }));
-  assert.deepEqual([at(7).canCancel, at(6).canCancel], [true, false]);
-  assert.equal(a.wang.call('cancel', { id: at(6).id }).code, 'LATE');
+  ok(a.wang.call('claim', { id: at(7).id })); ok(a.wang.call('claim', { id: at(1).id }));
+  assert.deepEqual([at(7).canCancel, at(1).canCancel], [true, true]);
+  ok(a.wang.call('cancel', { id: at(1).id })); a.mails.length = 0;
+  for (const u of [a.chair, a.north]) assert.ok(u.notes().some(t => /王示範 已取消宣講/.test(t)));
+  a.fresh(g => g.insertMany_('場次', ['', a.wang.id].map((w, i) => ({ '場次編號': 'NOW' + i, '分會編號': a.branch('蓮花分會'), '日期': a.day(0), '時間': '00:00', '認領人編號': w }))));
+  assert.equal(a.wang.call('cancel', { id: 'NOW1' }).code, 'GONE');
+  assert.equal(a.wang.list().find(s => s.id === 'NOW1').canCancel, false);
+  assert.equal(a.wang.call('claim', { id: 'NOW0' }).code, 'GONE'); // 開講後不能再認領
+  assert.equal(a.li.list().some(s => s.id === 'NOW0'), false);
   assert.equal(a.li.call('cancel', { id: at(7).id }).code, 'FORBIDDEN');
   assert.equal(ok(a.wang.call('cancel', { id: at(7).id, reason: '=身體不適' })).mailed, 1);
   assert.equal(a.mails[0].to, 'master@example.com');
@@ -31,8 +37,8 @@ test('取消：第 7 天可以、第 6 天不行；重新開放並通知、寄�
   assert.match(a.li.notes()[0], /重新開放/);
   assert.equal(a.zhang.notes().length, 0); // 其他區協會不通知
   ok(a.li.call('claim', { id: at(7).id }));
-  assert.equal(a.li.notes().some(t => /重新開放/.test(t)), false); // 有人認領後不再顯示
-  assert.equal(a.fresh(g => g.rows_('取消紀錄').length), 1);
+  assert.equal(a.li.notes().some(t => t.includes('重新開放') && t.includes(a.day(7))), false); // 有人認領後不再顯示
+  assert.equal(a.fresh(g => g.rows_('取消紀錄').length), 2);
 });
 
 test('法師取消與改派只限自己區，且只能指派區內宣講員', () => {

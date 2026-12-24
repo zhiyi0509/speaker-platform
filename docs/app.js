@@ -3,7 +3,7 @@
   var C = window.APP_CONFIG || {};
   // index.html 以 ?v= 載入程式，換版時手機才不會沿用舊檔案
   var VERSION = (/v=([\w.-]+)/.exec((document.currentScript || {}).src || '') || [])[1] || '測試';
-  var KEY = 'speaker_token', ROLE_KEY = 'speaker_role';
+  var KEY = 'speaker_token', ROLE_KEY = 'speaker_role', WAIT = 'speaker_wait', LINK = 'speaker_link';
   var app = document.getElementById('app'), busy = document.getElementById('busy');
   var me = null, role = null, reg = null;
 
@@ -50,7 +50,7 @@
     return promiseFn().catch(fail).finally(function () { buttons.forEach(function (b) { b.disabled = false; }); });
   }
   function fail(e) {
-    if (e.code === 'LOGIN') { save(KEY, ''); return welcome(e.message); }
+    if (e.code === 'LOGIN') { save(KEY, ''); save(WAIT, ''); return welcome(e.message); }
     if (e.code === 'LINE') {
       try { if (window.liff.isLoggedIn() && !window.liff.isInClient()) window.liff.logout(); } catch (x) { /* 尚未初始化 */ }
       return welcome(e.message);
@@ -65,15 +65,53 @@
   function welcome(msg) {
     me = role = null;
     show(h('h1', {}, '宣講認領平台'), msg ? h('p', { class: 'err', role: 'alert' }, msg) : null,
-      h('p', {}, '請用您的 LINE 帳號登入。第一次登入要填姓名和手機號碼，與名單核對。'),
-      btn('用 LINE 登入', function () {
-        if (window.liff.isLoggedIn()) run(lineLogin);
-        else window.liff.login({ redirectUri: location.origin + location.pathname });
-      }, 'line'));
+      h('p', {}, C.GOOGLE_CLIENT_ID || C.EMAIL_LOGIN ? '請選一種方式登入，之後都用同一種就可以。' : '請用您的 LINE 帳號登入。'),
+      h('p', {}, '第一次登入要填姓名和手機號碼，與名單核對。'),
+      btn('用 LINE 登入', function () { if (window.liff.isLoggedIn()) run(lineLogin); else lineOpen(); }, 'line'),
+      googleButton(function (d) { return api('login', d).then(entered); }),
+      C.EMAIL_LOGIN ? btn('✉️ 用 Email 登入', function () { emailForCode('login', entered, function () { welcome(); }); }) : null);
   }
+  function lineOpen() { window.liff.login({ redirectUri: location.origin + location.pathname }); }
   function lineLogin() { return api('login', { idToken: window.liff.getIDToken() }).then(entered); }
 
+  // Google 不允許在 LINE、Facebook 等 App 的內建瀏覽器裡登入
+  function inApp() { return window.liff.isInClient() || /\bLine\/|FBAN|FBAV|Instagram|; wv\)/i.test(navigator.userAgent); }
+  function googleButton(done) {
+    if (!C.GOOGLE_CLIENT_ID) return null;
+    if (inApp()) return h('p', { class: 'note' }, '想用 Google 登入，請改用手機的 Chrome 或 Safari 開啟這個網頁。');
+    var box = h('div', { class: 'google' });
+    function draw() {
+      var g = window.google.accounts.id;
+      g.initialize({ client_id: C.GOOGLE_CLIENT_ID, callback: function (r) { run(function () { return done({ method: 'Google', credential: r.credential }); }); } });
+      g.renderButton(box, { type: 'standard', theme: 'outline', size: 'large', text: 'signin_with', width: '320', locale: 'zh_TW' });
+    }
+    if (window.google && window.google.accounts) draw();
+    else script('https://accounts.google.com/gsi/client?hl=zh-TW').then(draw).catch(function () { box.textContent = 'Google 登入暫時無法使用，請改用其他方式。'; });
+    return box;
+  }
+
+  // Email 驗證碼：action 是 login（登入）或 addLogin（加上登入方式）
+  function emailForCode(action, done, back, old) {
+    show(h('h1', {}, 'Email 登入'), h('p', {}, '我們會寄一組 6 位數驗證碼到您的信箱。'),
+      h('form', { onsubmit: function (e) {
+        e.preventDefault();
+        var email = val('email');
+        run(function () { return api('sendCode', { email: email }).then(function () { enterCode(action, email, done, back); }); });
+      } }, h('label', { for: 'email' }, 'Email'), h('input', { id: 'email', type: 'email', autocomplete: 'email', maxlength: 120, required: true, value: old || '' }), h('button', { class: 'p' }, '寄驗證碼給我')),
+      btn('返回', back));
+  }
+  function enterCode(action, email, done, back) {
+    show(h('h1', {}, '輸入驗證碼'), h('div', { class: 'info text' }, '驗證碼已寄到：' + email), h('p', {}, '10 分鐘內有效。沒收到的話，請看看垃圾郵件匣。'),
+      h('form', { onsubmit: function (e) {
+        e.preventDefault();
+        run(function () { return api(action, { method: 'Email', email: email, code: val('code') }).then(done); });
+      } }, h('label', { for: 'code' }, '6 位數驗證碼'), h('input', { id: 'code', class: 'code', inputmode: 'numeric', autocomplete: 'one-time-code', maxlength: 6, required: true }), h('button', { class: 'p' }, '確認')),
+      btn('沒收到，重新寄送', function () { emailForCode(action, done, back, email); }), btn('返回', back));
+    document.getElementById('code').focus();
+  }
+
   function entered(d) {
+    save(WAIT, d.state === 'pending' ? d.wait || '' : '');
     if (d.state === 'ok') { save(KEY, d.token); setMe(d.me); return home(); }
     if (d.state === 'pending') return waiting(d.role);
     reg = { ticket: d.ticket, branches: d.branches };
@@ -139,7 +177,7 @@
           assoc: val('assoc'), district: val('district'), branchId: val('branch')
         }).then(function (d) {
           if (d.state === 'nomatch') return noMatch(r);
-          if (d.state === 'taken') return taken();
+          if (d.state === 'taken') return taken(d);
           return entered(d);
         });
       });
@@ -162,9 +200,12 @@
       btn('重新填寫', function () { form(r); }, 'p'),
       btn(r === '輔導法師' ? '請管理員協助確認' : '請法師協助確認', function () { form(r, true); }));
   }
-  function taken() {
+  function taken(d) {
+    var used = (d.used || ['LINE']).join(' 或 '), via = d.via || 'LINE', other = (d.used || []).indexOf(via) < 0 && d.used;
     show(h('h1', {}, '這份資料已有人使用'),
-      h('p', {}, '名單上的這個人已經用另一個 LINE 登入過。如果您換了 LINE 帳號，或覺得不對勁，請聯絡管理員處理。'),
+      h('p', {}, other ? '名單上的這個人先前用 ' + used + ' 登入過。' : '名單上的這個人已經用另一個 ' + via + ' 帳號登入過。'),
+      other ? h('p', {}, '如果是您本人，請改用 ' + used + ' 登入，再到首頁的「登入方式」加上 ' + via + '。') : null,
+      h('p', {}, '如果您換了帳號，或覺得不對勁，請聯絡管理員處理。'),
       btn('回到登入', function () { welcome(); }));
   }
   function waiting(r) {
@@ -172,7 +213,8 @@
     show(h('h1', {}, '已送出，等候確認'),
       h('div', { class: 'info' }, '您申請的身分：' + r),
       h('p', {}, who + '確認後就能使用，之後登入不用再填資料。'),
-      btn('看看通過了沒', function () { run(lineLogin); }, 'p'));
+      btn('看看通過了沒', function () { run(function () { return load(WAIT) ? api('login', { wait: load(WAIT) }).then(entered) : lineLogin(); }); }, 'p'),
+      btn('換一種方式登入', function () { save(WAIT, ''); welcome(); }));
   }
 
   // ── 登入後 ──
@@ -181,9 +223,30 @@
       back ? btn('回首頁', function () { goHome(); }) : btn('登出', logout));
   }
   function logout() {
-    save(KEY, ''); save(ROLE_KEY, '');
+    save(KEY, ''); save(ROLE_KEY, ''); save(WAIT, ''); save(LINK, '');
     try { if (!window.liff.isInClient()) window.liff.logout(); } catch (e) { /* 未登入 LINE */ }
     welcome('您已登出。');
+  }
+  // 本人登入後，自己加上其他登入方式
+  function loginMethods(msg) {
+    var L = me.logins;
+    function done(d) { setMe(d.me); loginMethods('已加上，下次可以用這個方式登入。'); }
+    function line() {
+      if (!window.liff.isLoggedIn()) { save(LINK, '1'); return lineOpen(); }   // 登入 LINE 後會回到這一頁
+      run(function () {
+        return api('addLogin', { idToken: window.liff.getIDToken() }).then(done, function (e) {
+          if (e.code === 'LINE' && !window.liff.isInClient()) { window.liff.logout(); throw { message: 'LINE 登入已過期，請再按一次。' }; }
+          throw e.code === 'LINE' ? { message: e.message } : e;
+        });
+      });
+    }
+    function row(name, on, add) { return h('div', { class: 'card' }, h('b', { class: 't' }, name), on ? h('div', {}, '✅ 已設定' + (on === true ? '' : '：' + on)) : add); }
+    show(top(true), h('h1', {}, '登入方式'), msg ? h('div', { class: 'info', role: 'status' }, msg) : null,
+      h('p', {}, '多設定一種，換手機或忘記帳號時比較不怕登不進來。'),
+      row('LINE', L.LINE, btn('加上 LINE 登入', line)),
+      C.GOOGLE_CLIENT_ID || L.Google ? row('Google', L.Google, googleButton(function (d) { return api('addLogin', d).then(done); })) : null,
+      C.EMAIL_LOGIN || L.Email ? row('Email', L.Email, btn('加上 Email 登入', function () { emailForCode('addLogin', done, function () { loginMethods(); }); })) : null,
+      h('p', { class: 'note' }, '要更換或移除，請聯絡管理員。'));
   }
   function manager() { return role && (role.role === '輔導法師' || role.role === '管理員'); }
   // 回首頁前重新取得通知；連線失敗時仍可回到首頁。
@@ -217,6 +280,7 @@
       me.notices.length ? h('h2', {}, '通知') : null,
       me.notices.map(function (n) { return h('div', { class: 'card' }, n.text, h('div', { class: 'note' }, n.at)); }),
       role && role.role !== '宣講員' ? btn('✉️ 通知信箱：' + (me.email || '尚未設定'), emailForm) : null,
+      me.logins && (C.GOOGLE_CLIENT_ID || C.EMAIL_LOGIN) ? btn('🔑 登入方式', function () { loginMethods(); }) : null,
       h('p', { class: 'note' }, '網頁版本：' + VERSION));
   }
 
@@ -349,7 +413,7 @@
       results(s, reload),
       role.role === '宣講員' && !s.claimed ? btn('我來認領', function () { act('claim', '確定認領嗎？\n' + what, '認領成功！請到「我的認領」查看會長電話，並提早聯絡會長。'); }, 'p') : null,
       s.canCancel ? btn('取消認領', function () { cancelForm(s, reload); }) : null,
-      s.mine && !s.started && !s.canCancel ? h('p', { class: 'note' }, '距離宣講不到 7 天，如需取消請聯絡輔導法師。') : null,
+      s.mine && !s.started && !s.canCancel ? h('p', { class: 'note' }, '如需取消，請聯絡輔導法師。') : null,
       manager() && !s.past && !s.record ? h('details', {}, h('summary', {}, '管理這一場'),
         s.claimed || s.openAt ? null : share(s),
         btn(s.claimed ? '改派宣講員' : '指派宣講員', function () { assignForm(s, reload); }),
@@ -361,9 +425,11 @@
     var text = '【宣講場次開放認領】\n' + (s.jointNames.length > 1 ? '聯合宣講：' + s.jointNames.join('、') : s.branch) + '\n' + day(s.date) + ' ' + s.time + '\n' + s.place + '\n請到平台認領：https://liff.line.me/' + C.LIFF_ID;
     return h('a', { class: 'btn', href: 'https://line.me/R/share?text=' + encodeURIComponent(text), target: '_blank', rel: 'noopener' }, '分享到 LINE 群組');
   }
+  function near(date) { var p = date.split('-').map(Number); return new Date(p[0], p[1] - 1, p[2]) - Date.now() < 7 * 864e5; }
   function cancelForm(s, reload) {
     show(top(true), h('h1', {}, '取消認領'), h('div', { class: 'card' }, facts(s)),
       h('p', {}, '取消後會立刻開放給其他宣講員認領，並通知法師和會長。'),
+      s.mine && near(s.date) && s.chairPhone ? h('div', { class: 'info' }, '⏰ 離宣講只剩幾天，請您也打電話告訴會長：', tel(s.chairPhone)) : null,
       h('form', { onsubmit: function (e) {
         e.preventDefault();
         run(function () {
@@ -523,7 +589,7 @@
           run(function () { return api('decide', { appId: a.id, approve: approve, candidateId: c ? c.value : '' }).then(function () { return applications(); }); });
         }
         return h('div', { class: 'card' }, h('b', { class: 't' }, a.name), h('div', {}, '申請身分：' + a.role), h('div', {}, '區域：' + a.area),
-          h('div', {}, '☎ ', tel(a.phone)), h('div', { class: 'note' }, '申請時間：' + a.at),
+          h('div', {}, '☎ ', tel(a.phone)), h('div', { class: 'note' }, '申請時間：' + a.at + (a.via && a.via.length ? '・用 ' + a.via.join('、') + ' 登入' : '')),
           h('p', { class: a.matched ? 'info' : 'err' }, a.matched ? '姓名和手機都與名單相符。' : '與名單不完全相符，建議先打電話確認。'),
           a.candidates.length ? h('p', {}, '請選擇名單上的人：') : h('p', {}, '名單上找不到相近的人，請用姓名搜尋。'),
           a.candidates.map(function (c) {
@@ -545,8 +611,8 @@
         if (!d.items.length) box.appendChild(h('p', {}, '找不到這個姓名。'));
         d.items.forEach(function (p) {
           box.appendChild(h('div', { class: 'card' }, h('b', { class: 't' }, p.name), h('div', {}, p.roles.join('、')), h('div', {}, p.area),
-            h('div', {}, '☎ ' + (fmt(p.phone) || '沒有手機資料')), h('span', { class: 'tag' }, (p.active ? '' : '已停用・') + (p.bound ? '已綁定 LINE' : '尚未登入過')),
-            p.bound ? btn('解除 LINE 綁定', function () {
+            h('div', {}, '☎ ' + (fmt(p.phone) || '沒有手機資料')), h('span', { class: 'tag' }, (p.active ? '' : '已停用・') + (p.bound ? '已綁定 ' + (p.logins || ['LINE']).join('、') : '尚未登入過')),
+            p.bound ? btn('解除登入綁定', function () {
               if (confirm('解除後，「' + p.name + '」要重新核對名單才能登入。確定嗎？')) run(function () { return api('unbind', { personId: p.id }).then(find); });
             }) : null));
         });
@@ -576,17 +642,23 @@
 
   // ── 啟動 ──
   function sdk() {
-    if (window.liff) return Promise.resolve();
-    return new Promise(function (ok, no) {
-      document.head.appendChild(Object.assign(document.createElement('script'), { src: 'https://static.line-scdn.net/liff/edge/2/sdk.js', onload: ok, onerror: no }));
-    });
+    return window.liff ? Promise.resolve() : script('https://static.line-scdn.net/liff/edge/2/sdk.js');
+  }
+  function script(src) {
+    return new Promise(function (ok, no) { document.head.appendChild(Object.assign(document.createElement('script'), { src: src, onload: ok, onerror: no })); });
   }
   if (!C.API_URL || !C.LIFF_ID) {
     show(h('h1', {}, '宣講認領平台'), h('p', {}, '平台還在準備中，尚未開放登入。'));
     return;
   }
   sdk().then(function () { return window.liff.init({ liffId: C.LIFF_ID }); }).then(function () {
-    if (load(KEY)) return api('me').then(function (d) { setMe(d.me); home(); });
+    if (load(KEY)) return api('me').then(function (d) {
+      setMe(d.me);
+      if (!load(LINK) || !me.logins) return home();
+      save(LINK, '');
+      loginMethods(window.liff.isLoggedIn() ? '已登入 LINE，請再按一次「加上 LINE 登入」就完成。' : '');
+    });
+    if (load(WAIT)) return api('login', { wait: load(WAIT) }).then(entered);
     if (window.liff.isLoggedIn()) return lineLogin();
     welcome();
   }).catch(function (e) {

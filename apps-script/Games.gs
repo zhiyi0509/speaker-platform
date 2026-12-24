@@ -19,7 +19,7 @@ function garden_(id) {
     talks: records.length, audience: audience, per: FLOWER_PER,
     flowers: Math.floor(audience / FLOWER_PER) + planted,
     lanterns: rows_('宣講心得').filter(function (r) { return r['宣講員編號'] === id && live[r['場次編號']]; }).length,
-    seeds: Number(p['種子數']) || 0, playedToday: p['最後遊玩日'] === today_()
+    seeds: Number(p['種子數']) || 0
   };
 }
 
@@ -59,10 +59,9 @@ function progress_(req, fn) {
   });
 }
 
-/** 走完一日行得到一顆種子，每天一顆；同一天可以再玩，但不再給種子。 */
+/** 走完一日行得到一顆種子，不限次數。 */
 function finishStages_(req) {
   return progress_(req, function (p) {
-    if (p['最後遊玩日'] === today_()) return;
     update_('遊戲進度', p, { '種子數': String(Number(p['種子數'] || 0) + 1), '最後遊玩日': today_() });
   });
 }

@@ -7,7 +7,7 @@ function setup() {
   a.who = (name, role) => a.fresh(g => {
     const r = g.rows_('身分').find(x => x['身分'] === role && g.find_('人員', '人員編號', x['人員編號'])['姓名'] === name);
     const p = g.find_('人員', '人員編號', r['人員編號']);
-    if (!p['LINE編號']) g.bind_(p, 'L' + p['人員編號']);
+    if (!p['LINE編號']) g.bind_(p, { kind: 'LINE', id: 'L' + p['人員編號'] });
     g.update_('身分', r, { '核准狀態': '已核准' });
     const cred = { token: g.sessionFor_(p), roleId: r['身分編號'] };
     const call = (action, x) => a.raw({ action, ...cred, ...x });

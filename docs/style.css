@@ -39,3 +39,5 @@ svg.garden{display:block;width:100%;height:auto;border-radius:16px;margin:12px 0
 .grid .ok{background:var(--gl);opacity:1}
 .grid .sel{outline:4px solid var(--ac);font-weight:700}
 @media(prefers-reduced-motion:no-preference){.bloom{animation:bloom 1.4s ease-out}@keyframes bloom{0%{transform:scale(0)}70%{transform:scale(2.4)}100%{transform:scale(1)}}}
+.google{display:flex;justify-content:center;min-height:44px;margin:16px 0;color-scheme:light}
+input.code{font-size:32px;letter-spacing:8px;text-align:center}
