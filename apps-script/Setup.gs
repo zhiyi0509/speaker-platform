@@ -75,6 +75,7 @@ function setup_() {
     props.setProperty('TOKEN_SECRET', Utilities.getUuid() + Utilities.getUuid());
   }
   resetDb_();
+  defaultStages_();
 }
 
 /** 程式更新後補上新欄位，原有資料不動。 */

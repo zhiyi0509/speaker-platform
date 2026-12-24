@@ -203,6 +203,7 @@
       role ? btn(role.role === '宣講員' ? '📅 認領場次' : '📅 看場次', function () { run(function () { return sessions('open'); }); }, 'p') : null,
       role && role.role === '宣講員' ? btn('🙋 我的認領', function () { run(function () { return sessions('mine'); }); }) : null,
       role ? btn('📊 宣講次數', function () { run(counts); }) : null,
+      role && role.role === '宣講員' ? btn('🌳 宣講之路小遊戲', function () { run(games.open); }) : null,
       manager() ? btn('📤 上傳每月場次', uploadHome) : null,
       manager() ? btn('✅ 登入申請', function () { run(applications); }) : null,
       role && role.role === '管理員' ? btn('🔎 查名單', people) : null,
@@ -534,6 +535,8 @@
     show(top(true), h('h1', {}, '查名單'), h('form', { onsubmit: function (e) { e.preventDefault(); run(find); } },
       h('label', { for: 'q' }, '姓名'), h('input', { id: 'q', required: true }), h('button', { class: 'p' }, '搜尋')), box);
   }
+
+  var games = window.Games({ h: h, btn: btn, show: show, top: top, api: api, run: run });
 
   // ── 啟動 ──
   function sdk() {

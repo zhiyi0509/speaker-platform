@@ -11,6 +11,7 @@ function doPost(e) {
       searchPeople: searchPeople_, unbind: unbind_, saveEmail: saveEmail_,
       claim: claim_, cancel: cancel_, assign: assign_, findSpeakers: findSpeakers_,
       saveRecord: saveRecord_, saveReflection: saveReflection_, saveFeedback: saveFeedback_, counts: counts_,
+      games: games_, finishStages: finishStages_, plantSeed: plantSeed_,
       editSession: editSession_, removeSession: removeSession_,
       uploadStart: uploadStart_, copyMonth: copyMonth_, checkUpload: checkUpload_, publish: publish_
     };

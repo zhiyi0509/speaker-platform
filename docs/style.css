@@ -33,3 +33,9 @@ textarea{min-height:200px;resize:vertical}
 .stat{display:flex;gap:8px;text-align:center}
 .stat div{flex:1;background:var(--gl);border-radius:12px;padding:8px;font-size:18px}
 .stat b{display:block;font-size:30px}
+svg.garden{display:block;width:100%;height:auto;border-radius:16px;margin:12px 0}
+.grid{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+.grid button{margin:0;min-height:76px;padding:6px;overflow-wrap:anywhere}
+.grid .ok{background:var(--gl);opacity:1}
+.grid .sel{outline:4px solid var(--ac);font-weight:700}
+@media(prefers-reduced-motion:no-preference){.bloom{animation:bloom 1.4s ease-out}@keyframes bloom{0%{transform:scale(0)}70%{transform:scale(2.4)}100%{transform:scale(1)}}}
