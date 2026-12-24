@@ -8,7 +8,12 @@ function doPost(e) {
       login: login_, register: register_, askRole: askRole_,
       me: function (r) { return { me: me_(requirePerson_(r.token)) }; },
       sessions: listSessions_, applications: listApplications_, decide: decide_,
-      searchPeople: searchPeople_, unbind: unbind_
+      searchPeople: searchPeople_, unbind: unbind_, saveEmail: saveEmail_,
+      claim: claim_, cancel: cancel_, assign: assign_, findSpeakers: findSpeakers_,
+      saveRecord: saveRecord_, saveReflection: saveReflection_, saveFeedback: saveFeedback_, counts: counts_,
+      games: games_, finishStages: finishStages_, plantSeed: plantSeed_,
+      editSession: editSession_, removeSession: removeSession_,
+      uploadStart: uploadStart_, copyMonth: copyMonth_, checkUpload: checkUpload_, publish: publish_
     };
     if (!Object.prototype.hasOwnProperty.call(routes, req.action)) throw appError_('INPUT', '沒有這項功能。');
     out = { ok: true, data: routes[req.action](req) };

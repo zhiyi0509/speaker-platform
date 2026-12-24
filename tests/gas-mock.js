@@ -21,6 +21,8 @@ class Range {
 }
 class Sheet {
   constructor() { this.data = []; this.max = 1000; }
+  getMaxColumns() { return 26; }
+  insertColumnAfter() {}
   getMaxRows() { return this.max; }
   insertRowsAfter(_, n) { this.max += n; }
   setFrozenRows() {}
@@ -29,10 +31,11 @@ class Sheet {
 }
 
 module.exports = function create() {
-  const sheets = {}, props = {}, cache = {}, errors = [];
+  const sheets = {}, props = {}, cache = {}, errors = [], mails = [];
   const ss = { getSheetByName: n => sheets[n] || null, insertSheet: n => (sheets[n] = new Sheet()) };
   const buf = x => Array.isArray(x) ? Buffer.from(x.map(b => b & 255)) : Buffer.from(x, 'utf8');
   const g = {
+    MailApp: { getRemainingDailyQuota: () => 100 - mails.length, sendEmail: (to, subject, body) => { mails.push({ to, subject, body }); } },
     console: { error: m => errors.push(m) },
     SpreadsheetApp: { getActiveSpreadsheet: () => ss, flush() {} },
     PropertiesService: { getScriptProperties: () => ({ getProperty: k => props[k] ?? null, setProperty: (k, v) => { props[k] = v; } }) },
@@ -55,7 +58,7 @@ module.exports = function create() {
   };
   vm.createContext(g);
   fs.readdirSync(dir).filter(f => f.endsWith('.gs')).forEach(f => vm.runInContext(fs.readFileSync(path.join(dir, f), 'utf8'), g, { filename: f }));
-  const api = { g, sheets, props, cache, errors, aud: '123' };
+  const api = { g, sheets, props, cache, errors, mails, aud: '123' };
   api.raw = body => JSON.parse(g.doPost({ postData: { contents: JSON.stringify(body) } }).text);
   api.fresh = fn => { g.resetDb_(); return fn(g); };
   g.setup_();

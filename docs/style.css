@@ -13,9 +13,9 @@ button,a.btn{display:block;font:inherit;width:100%;min-height:58px;margin:12px 0
 button.p{background:var(--g);color:var(--gt);font-weight:700}
 button.line{background:#06703a;border-color:#06703a;color:#fff;font-weight:700}
 button:disabled{opacity:.55}
-button:focus-visible,input:focus-visible,select:focus-visible,a:focus-visible{outline:4px solid var(--ac);outline-offset:2px}
+button:focus-visible,input:focus-visible,select:focus-visible,textarea:focus-visible,a:focus-visible{outline:4px solid var(--ac);outline-offset:2px}
 label{display:block;font-weight:700;margin-top:16px}
-input,select{width:100%;min-height:58px;font:inherit;padding:10px 12px;margin:4px 0;border:2px solid var(--g);border-radius:12px;background:var(--card);color:var(--ink)}
+input,select,textarea{width:100%;min-height:58px;font:inherit;padding:10px 12px;margin:4px 0;border:2px solid var(--g);border-radius:12px;background:var(--card);color:var(--ink)}
 .top{display:flex;gap:12px;justify-content:space-between;align-items:center;border-bottom:2px solid var(--gl);padding-bottom:8px}
 .top button{width:auto;min-height:48px;margin:0;padding:6px 14px;white-space:nowrap}
 .tag{display:inline-block;background:var(--gl);border-radius:8px;padding:2px 10px;font-size:18px}
@@ -26,3 +26,16 @@ input,select{width:100%;min-height:58px;font:inherit;padding:10px 12px;margin:4p
 #busy{position:fixed;left:50%;bottom:32px;transform:translateX(-50%);background:var(--ink);color:var(--bg);border-radius:12px;padding:12px 20px;white-space:nowrap}
 label.pick{display:flex;gap:12px;align-items:center;min-height:58px;font-weight:400;margin:8px 0;padding:8px 12px;border:2px solid var(--g);border-radius:12px}
 label.pick input{width:28px;height:28px;min-height:0;flex:none;margin:0}
+details{margin:12px 0}
+summary{min-height:48px;padding:10px 0;cursor:pointer;font-weight:700;text-decoration:underline}
+textarea{min-height:200px;resize:vertical}
+.text{white-space:pre-wrap;overflow-wrap:anywhere}
+.stat{display:flex;gap:8px;text-align:center}
+.stat div{flex:1;background:var(--gl);border-radius:12px;padding:8px;font-size:18px}
+.stat b{display:block;font-size:30px}
+svg.garden{display:block;width:100%;height:auto;border-radius:16px;margin:12px 0}
+.grid{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+.grid button{margin:0;min-height:76px;padding:6px;overflow-wrap:anywhere}
+.grid .ok{background:var(--gl);opacity:1}
+.grid .sel{outline:4px solid var(--ac);font-weight:700}
+@media(prefers-reduced-motion:no-preference){.bloom{animation:bloom 1.4s ease-out}@keyframes bloom{0%{transform:scale(0)}70%{transform:scale(2.4)}100%{transform:scale(1)}}}
