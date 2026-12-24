@@ -438,7 +438,7 @@
       h('p', { class: 'note' }, '會長姓名和電話會從名單自動帶入，不用填。送出前可以先檢查和修改。'));
     document.getElementById('month').value = months[1][0];
   }
-  function blank() { return { branchId: '', date: '', time: '', place: '', joint: '', errors: [] }; }
+  function blank() { return { branchId: '', date: '', time: '', place: '', joint: '', errors: [], fresh: true }; }
   function fromExcel(rows) {
     var cols = { assoc: '區協會', district: '督導區', temple: '別分院', branch: '分會', date: '日期', time: '時間', place: '地點', joint: '聯合場次編號' };
     var at = rows.findIndex(function (r) { return r.indexOf('分會') >= 0 && r.indexOf('日期') >= 0; });
@@ -458,38 +458,58 @@
     });
     draft.openAt = val('openAt');
   }
+  // 需要修正的排最前面並直接展開；其餘收合成一行，場次多時才不用一直往下找。
   function editor(msg) {
-    var bad = draft.rows.filter(function (r) { return r.errors.length; }).length, dup = draft.rows.filter(function (r) { return r.dup; }).length;
     var many = uniq(draft.branches.map(function (b) { return b.district; })).length > 1;
+    var bad = [], ready = [], dup = [], noChair = [];
+    draft.rows.forEach(function (r, i) {
+      (r.errors.length || r.fresh ? bad : r.dup ? dup : ready).push(card(r, i));
+      if (r.warn && !r.dup) noChair.push(r.branch);
+    });
+    var wrong = draft.rows.filter(function (r) { return r.errors.length; }).length;
+    noChair = uniq(noChair);
     function field(id, label, type, v) { return [h('label', { for: id }, label), h('input', { id: id, type: type, value: v || '', maxlength: 100 })]; }
+    function card(r, i) {
+      var open = r.errors.length || r.fresh;
+      var sel = h('select', { id: 'b' + i }, h('option', { value: '' }, r.branch && !r.branchId ? '請選擇（檔案寫「' + r.branch + '」）' : '請選擇'),
+        draft.branches.map(function (b) { return h('option', { value: b.id, selected: b.id && b.id === r.branchId ? '' : undefined }, b.name + (many ? '（' + b.district + '）' : '')); }));
+      var title = '第 ' + (i + 1) + ' 場' + (r.branch ? '　' + r.branch : '');
+      var form = [h('label', { for: 'b' + i }, '分會'), sel,
+        field('d' + i, '日期', 'date', r.date), field('t' + i, '時間', 'time', r.time), field('p' + i, '地點', 'text', r.place),
+        h('details', r.joint ? { open: '' } : {}, h('summary', {}, '聯合宣講才需要填'), field('j' + i, '聯合場次編號（同一組填相同的字，例如 A）', 'text', r.joint)),
+        btn('刪除第 ' + (i + 1) + ' 場', function () { collect(); draft.rows.splice(i, 1); editor(); })];
+      return h('div', { class: 'card' }, h('b', { class: 't' }, title),
+        r.errors.map(function (e) { return h('div', { class: 'err' }, '⚠ ' + e); }),
+        open ? form : [h('div', {}, '📅 ' + day(r.date) + ' ' + r.time), h('div', {}, '📍 ' + r.place), h('div', { class: 'note' }, r.chair ? '會長：' + r.chair : '還沒有會長資料'),
+          h('details', {}, h('summary', {}, '修改'), form)]);
+    }
+    function send(rows, ask) {
+      if (!rows.length) return fail({ message: '目前沒有可以發布的場次。' });
+      if (!confirm(ask + (draft.openAt ? '\n' + draft.openAt.replace('T', ' ') + ' 開放認領' : '\n宣講員馬上就能認領'))) return;
+      run(function () {
+        return api('publish', { rows: rows, month: draft.month, openAt: draft.openAt }).then(function (d) {
+          if (d.items) { draft.rows = d.items; return editor('還沒有發布，請先修正紅字的地方。'); }
+          return goHome('已發布 ' + d.published + ' 場' + (d.skipped ? '，略過重複 ' + d.skipped + ' 場' : '') + '。');
+        });
+      });
+    }
     show(top(true), h('h1', {}, '確認場次'),
-      h('p', {}, '共 ' + draft.rows.length + ' 場' + (dup ? '，其中 ' + dup + ' 場已上傳過，會自動略過' : '')),
-      msg ? h('p', { class: 'err', role: 'alert' }, msg) : bad ? h('p', { class: 'err' }, '有 ' + bad + ' 場需要修正，請看紅字。') : null,
-      draft.rows.map(function (r, i) {
-        var sel = h('select', { id: 'b' + i }, h('option', { value: '' }, r.branch && !r.branchId ? '請選擇（檔案寫「' + r.branch + '」）' : '請選擇'),
-          draft.branches.map(function (b) { return h('option', { value: b.id, selected: b.id === r.branchId ? '' : undefined }, b.name + (many ? '（' + b.district + '）' : '')); }));
-        return h('div', { class: 'card' }, h('b', { class: 't' }, '第 ' + (i + 1) + ' 場'),
-          r.errors.map(function (e) { return h('div', { class: 'err' }, '⚠ ' + e); }),
-          r.dup ? h('div', { class: 'info' }, '這一場已上傳過，會略過') : null,
-          r.warn ? h('div', { class: 'info' }, r.warn + '，宣講員認領後會看不到電話') : null,
-          h('label', { for: 'b' + i }, '分會'), sel, r.chair ? h('div', { class: 'note' }, '會長：' + r.chair) : null,
-          field('d' + i, '日期', 'date', r.date), field('t' + i, '時間', 'time', r.time), field('p' + i, '地點', 'text', r.place),
-          h('details', r.joint ? { open: '' } : {}, h('summary', {}, '聯合宣講才需要填'), field('j' + i, '聯合場次編號（同一組填相同的字，例如 A）', 'text', r.joint)),
-          btn('刪除第 ' + (i + 1) + ' 場', function () { collect(); draft.rows.splice(i, 1); editor(); }));
-      }),
+      msg ? h('p', { class: 'err', role: 'alert' }, msg) : null,
+      h('div', { class: 'info' }, h('div', {}, '✅ 可以發布：' + ready.length + ' 場'),
+        wrong ? h('div', { class: 'err' }, '⚠ 需要修正：' + wrong + ' 場') : null,
+        dup.length ? h('div', {}, '↩ 已上傳過，自動略過：' + dup.length + ' 場') : null),
+      noChair.length ? h('div', { class: 'card' }, h('b', {}, '有 ' + noChair.length + ' 個分會還沒有會長資料'), h('p', {}, '仍然可以發布，之後在名單補上會長，場次會自動帶入姓名和電話。'),
+        h('details', {}, h('summary', {}, '看是哪些分會'), h('p', {}, noChair.join('、')))) : null,
+      bad.length ? h('h2', {}, wrong ? '請先修正這幾場' : '新增場次') : null, bad,
+      wrong && ready.length ? btn('先不管這 ' + wrong + ' 場，發布其他場次', function () {
+        collect();
+        send(draft.rows.filter(function (r) { return !r.errors.length && !r.fresh; }), '有 ' + wrong + ' 場會先不發布，之後可以再上傳。確定發布其他場次嗎？');
+      }) : null,
+      ready.length ? h('h2', {}, '可以發布的場次') : null, ready,
+      dup.length ? h('details', {}, h('summary', {}, '看已上傳過的 ' + dup.length + ' 場'), dup) : null,
       btn('＋ 再加一場', function () { collect(); draft.rows.push(blank()); editor(); document.getElementById('b' + (draft.rows.length - 1)).scrollIntoView({ block: 'center' }); }),
       h('label', { for: 'openAt' }, '開放認領時間（空白代表立即開放）'), h('input', { id: 'openAt', type: 'datetime-local', value: draft.openAt || '' }),
-      btn('確認發布', function () {
-        collect();
-        if (!draft.rows.length) return fail({ message: '目前沒有場次，請先加一場。' });
-        if (!confirm('確定發布嗎？' + (draft.openAt ? '\n' + draft.openAt.replace('T', ' ') + ' 開放認領' : '\n宣講員馬上就能認領'))) return;
-        run(function () {
-          return api('publish', { rows: draft.rows, month: draft.month, openAt: draft.openAt }).then(function (d) {
-            if (d.items) { draft.rows = d.items; return editor('還沒有發布，請先修正紅字的地方。'); }
-            return goHome('已發布 ' + d.published + ' 場' + (d.skipped ? '，略過重複 ' + d.skipped + ' 場' : '') + '。');
-          });
-        });
-      }, 'p'));
+      btn('確認發布', function () { collect(); send(draft.rows, '確定發布嗎？'); }, 'p'));
   }
 
   function applications(appId, search) {

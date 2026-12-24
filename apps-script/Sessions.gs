@@ -28,7 +28,7 @@ function listSessions_(req) {
   var speaker = role['身分'] === ROLE.SPEAKER;
   var now = now_(), today = today_();
   var branches = {}, names = {}, joint = {}, groups = {}, ix = resultIndex_(), chairs = chairMap_();
-  rows_('分會').forEach(function (b) { branches[b['分會編號']] = b; });
+  rows_('分會').forEach(function (b) { if (b['分會編號']) branches[b['分會編號']] = b; });
   rows_('人員').forEach(function (p) { names[p['人員編號']] = p; });
   var all = activeSessions_().filter(function (s) { return branches[s['分會編號']]; });
   all.forEach(function (s) {
