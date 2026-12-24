@@ -1,6 +1,8 @@
 (function () {
   'use strict';
   var C = window.APP_CONFIG || {};
+  // index.html 以 ?v= 載入程式，換版時手機才不會沿用舊檔案
+  var VERSION = (/v=([\w.-]+)/.exec((document.currentScript || {}).src || '') || [])[1] || '測試';
   var KEY = 'speaker_token', ROLE_KEY = 'speaker_role';
   var app = document.getElementById('app'), busy = document.getElementById('busy');
   var me = null, role = null, reg = null;
@@ -213,7 +215,8 @@
       }),
       me.notices.length ? h('h2', {}, '通知') : null,
       me.notices.map(function (n) { return h('div', { class: 'card' }, n.text, h('div', { class: 'note' }, n.at)); }),
-      role && role.role !== '宣講員' ? btn('✉️ 通知信箱：' + (me.email || '尚未設定'), emailForm) : null);
+      role && role.role !== '宣講員' ? btn('✉️ 通知信箱：' + (me.email || '尚未設定'), emailForm) : null,
+      h('p', { class: 'note' }, '網頁版本：' + VERSION));
   }
 
   function day(s) { var p = s.split('-').map(Number); return p[1] + ' 月 ' + p[2] + ' 日（' + '日一二三四五六'[new Date(p[0], p[1] - 1, p[2]).getDay()] + '）'; }
@@ -265,6 +268,7 @@
       s.reflection ? h('div', { class: 'info' }, h('b', {}, '宣講心得'), h('div', { class: 'text' }, s.reflection)) : null,
       (s.feedback || []).map(function (f) { return h('div', { class: 'info' }, h('b', {}, '💬 ' + f.by), h('div', { class: 'text' }, f.text)); }),
       s.mine && s.started ? btn(s.record ? '修改宣講紀錄' : '填寫宣講紀錄', function () { recordForm(s, reload); }, s.record ? '' : 'p') : null,
+      s.mine && !s.started ? h('p', { class: 'info' }, '📝 ' + day(s.date) + ' ' + s.time + ' 宣講開始後，這裡會出現「填寫宣講紀錄」。') : null,
       s.mine && s.record ? btn(s.reflection ? '修改心得' : '填寫宣講心得', function () { textForm(s, reload, 'saveReflection', '宣講心得', s.reflection, 2000, '這次宣講有什麼體會？'); }, s.reflection ? '' : 'p') : null,
       canFeedback(s) ? btn(fb ? '修改我的回饋' : '給宣講員回饋', function () { textForm(s, reload, 'saveFeedback', '給 ' + s.speaker + ' 的回饋', fb ? fb.text : '', 1000, '寫下您的感謝、鼓勵或建議'); }, fb ? '' : 'p') : null
     ];

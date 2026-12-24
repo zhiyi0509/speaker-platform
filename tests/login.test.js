@@ -145,4 +145,5 @@ test('輸入公式會被當成文字；匯入可重複執行；兩千筆可匯�
 test('dist/Code.gs 與來源一致', () => {
   const fs = require('fs'), path = require('path');
   assert.equal(fs.readFileSync(path.join(__dirname, '../dist/Code.gs'), 'utf8'), require('./build').build());
+  assert.equal(fs.readFileSync(path.join(__dirname, '../docs/index.html'), 'utf8'), require('./build').index(), '請執行 node tests/build.js');
 });

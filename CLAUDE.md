@@ -63,7 +63,7 @@ https://monthly-dharma-claims-1117.zhiyi1.chatgpt.site/claim （ChatGPT Sites，
 - 測試：`node --test tests/*.test.js`（以記憶體模擬試算表，執行真正的 .gs）。
 - 本機預覽：`node tests/dev-server.js`，開 http://localhost:8080/?u=U1 。
 - 改了 `apps-script/*.gs` 要執行 `node tests/build.js` 更新 `dist/Code.gs`（使用者貼到 Apps Script 的檔案）。
-- 改了 `docs/` 要把檔案複製到 speaker-platform-web 根目錄並推送到 main。該儲存庫是公開的，不可放交接檔、名單或密碼。
+- 改了 `docs/` 要先執行 `node tests/build.js` 更新版本號，再把檔案複製到 speaker-platform-web 根目錄並推送到 main。該儲存庫是公開的，不可放交接檔、名單或密碼。
 - 使用者的設定步驟在 `設定說明.md`。
 
 ## 開發注意事項
