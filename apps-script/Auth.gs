@@ -200,11 +200,20 @@ function requireRole_(person, roleId, allowed) {
   return role;
 }
 
+/** 不再有效的身分：已卸任，或已合併到另一列。 */
+function live_(r) { return r['核准狀態'] !== RETIRED && r['核准狀態'] !== MERGED; }
+
+/** 法師可負責多個督導區，同一格用「、」分開。 */
+function districts_(text) {
+  var seen = {};
+  return String(text || '').split(/[、,，;；\/\s]+/).filter(function (d) { var k = normPlace_(d); return k && !seen[k] && (seen[k] = 1); });
+}
+
 /** 法師的負責範圍：督導區空白代表整個區協會。 */
 function covers_(role, area) {
   if (role['身分'] === ROLE.ADMIN) return true;
   if (role['身分'] === ROLE.CHAIR) return !!role['分會編號'] && role['分會編號'] === area['分會編號'];
   if (role['身分'] !== ROLE.MASTER) return false;
-  return !!role['區協會'] && role['區協會'] === area['區協會'] &&
-    (!role['督導區'] || role['督導區'] === area['督導區']);
+  if (!role['區協會'] || normPlace_(role['區協會']) !== normPlace_(area['區協會'])) return false;
+  return !role['督導區'] || districts_(role['督導區']).map(normPlace_).indexOf(normPlace_(area['督導區'])) >= 0;
 }

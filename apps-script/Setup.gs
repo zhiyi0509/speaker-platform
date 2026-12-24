@@ -106,6 +106,7 @@ function setup_() {
   }
   resetDb_();
   fillBranchIds_();
+  mergeMasters_();
   defaultStages_();
 }
 
@@ -132,7 +133,7 @@ function importRoster_() {
   rows_('人員').forEach(function (p) {
     people[personKey(normName_(p['姓名']), normPhone_(p['手機']), p['區協會'], p['督導區'])] = p;
   });
-  rows_('身分').forEach(function (r) { roles[roleKey(r['人員編號'], r)] = r; });
+  rows_('身分').forEach(function (r) { if (r['核准狀態'] !== MERGED) roles[roleKey(r['人員編號'], r)] = r; });
   rows_('分會').forEach(function (b) { branches[[b['區協會'], b['督導區'], b['分會']].map(normPlace_).join('|')] = b; });
 
   var newPeople = [], newRoles = [], newBranches = [], results = [];
@@ -148,6 +149,7 @@ function importRoster_() {
       : role === ROLE.CHAIR && !x['分會'] ? '缺少分會'
       : role === ROLE.CHAIR && !phone ? '會長需要電話' : '';
     if (err) { bad++; results.push([x, '問題：' + err]); return; }
+    if (role === ROLE.MASTER) x['督導區'] = districts_(x['督導區']).join('、');
 
     var branchId = '';
     if (role === ROLE.CHAIR) {
@@ -191,7 +193,7 @@ function importRoster_() {
     if (branchId && now && now !== p) {   // 換會長：原會長不再看得到這個分會的資料
       Object.keys(roles).forEach(function (k) {
         var o = roles[k];
-        if (o['分會編號'] === branchId && o['身分'] === ROLE.CHAIR && o['人員編號'] !== p['人員編號'] && o['核准狀態'] !== RETIRED) {
+        if (o['分會編號'] === branchId && o['身分'] === ROLE.CHAIR && o['人員編號'] !== p['人員編號'] && live_(o)) {
           update_('身分', o, { '核准狀態': RETIRED });
         }
       });
@@ -205,6 +207,7 @@ function importRoster_() {
   insertMany_('分會', newBranches);
   insertMany_('人員', newPeople);
   insertMany_('身分', newRoles);
+  mergeMasters_();
   syncChairs_();
   writeResults_(results);
   return { done: done, bad: bad, waiting: waiting };

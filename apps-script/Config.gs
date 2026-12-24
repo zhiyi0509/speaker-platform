@@ -19,6 +19,8 @@ var CODES_PER_HOUR = 300;     // 全平台每小時最多寄幾封驗證碼，�
 var MAIL_RESERVE = 20;        // 每天保留給取消、異動通知的寄信額度
 var WAIT_DAYS = 7;            // 等候核准時，不用重新登入就能查看結果的天數
 
+var MERGED = '已合併';     // 同一位法師的多個督導區合併成一列後，多出來的那幾列
+
 var SESSION_DAYS = 30;        // 登入後多久要重新登入
 var TICKET_MINUTES = 30;      // 第一次登入填資料的時限
 var MAX_FAILS = 5;            // 姓名手機連續填錯次數

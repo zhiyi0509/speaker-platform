@@ -104,10 +104,10 @@ function fillBranchIds_() {
   });
 }
 
-/** 手機統一成 0912345678；容許連字號、全形、+886，以及 Excel 掉了開頭的 0。 */
+/** 手機統一成 0912345678；容許連字號、全形、+886，以及 Excel 掉了開頭的 0。+886 後面多打一個 0 也可以。 */
 function normPhone_(s) {
   var d = String(s || '').normalize('NFKC').replace(/\D/g, '');
-  if (/^886\d{8,9}$/.test(d)) d = '0' + d.slice(3);
+  d = d.replace(/^(?:00)?8860?(\d{8,9})$/, '0$1');
   if (/^9\d{8}$/.test(d)) d = '0' + d;
   return d;
 }

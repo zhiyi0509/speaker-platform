@@ -113,7 +113,7 @@ function chairMap_() {
   var people = {}, map = {};
   rows_('人員').forEach(function (p) { if (p['啟用'] === '是') people[p['人員編號']] = p; });
   rows_('身分').forEach(function (r) {
-    if (r['身分'] === ROLE.CHAIR && r['核准狀態'] !== RETIRED && people[r['人員編號']]) map[r['分會編號']] = people[r['人員編號']];
+    if (r['身分'] === ROLE.CHAIR && live_(r) && people[r['人員編號']]) map[r['分會編號']] = people[r['人員編號']];
   });
   return map;
 }
