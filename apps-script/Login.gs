@@ -1,0 +1,274 @@
+/** 第一次登入的名單核對，以及法師、管理員的核准。 */
+function login_(req) {
+  var line = verifyLine_(req.idToken);
+  var person = find_('人員', 'LINE編號', line);
+  if (person) {
+    if (person['啟用'] !== '是') throw appError_('DISABLED', '您的帳號目前停用，請聯絡管理員。');
+    return { state: 'ok', token: sessionFor_(person), me: me_(person) };
+  }
+  var mine = rows_('登入申請').filter(function (a) { return a['LINE編號'] === line; });
+  var last = mine[mine.length - 1];
+  if (last && last['狀態'] === PENDING) return { state: 'pending', role: last['申請身分'] };
+  return {
+    state: 'new',
+    rejected: !!last && last['狀態'] === REJECTED,
+    ticket: issue_({ k: 'ticket', l: line }, TICKET_MINUTES * 60),
+    branches: rows_('分會').map(branchView_)
+  };
+}
+
+function branchView_(b) {
+  return { id: b['分會編號'], assoc: b['區協會'], district: b['督導區'], name: b['分會'] };
+}
+
+function failKey_(line) { return 'fail_' + line; }
+
+function checkFails_(line) {
+  if (Number(CacheService.getScriptCache().get(failKey_(line)) || 0) >= MAX_FAILS) {
+    throw appError_('LOCKED', '填寫次數太多，請一小時後再試，或按「請法師協助確認」。');
+  }
+}
+
+function addFail_(line) {
+  var c = CacheService.getScriptCache();
+  c.put(failKey_(line), String(Number(c.get(failKey_(line)) || 0) + 1), LOCK_SECONDS);
+}
+
+/** 名單比對：姓名與手機都要相符，而且只能有一筆。 */
+function matchPerson_(name, phone, role) {
+  if (!name || !phone) return null;
+  var hits = rows_('人員').filter(function (p) {
+    return p['啟用'] === '是' && normName_(p['姓名']) === name && normPhone_(p['手機']) === phone &&
+      rows_('身分').some(function (r) { return r['人員編號'] === p['人員編號'] && r['身分'] === role; });
+  });
+  return hits.length === 1 ? hits[0] : null;
+}
+
+/**
+ * req.help = true 代表「請法師協助確認」。
+ * 宣講員姓名手機相符就直接綁定；會長、法師、管理員一律建立申請等候核准。
+ */
+function register_(req) {
+  var line = open_(req.ticket, 'ticket').l;
+  var name = normName_(req.name).slice(0, 40);
+  var phone = normPhone_(req.phone).slice(0, 15);
+  var role = req.role;
+  if ([ROLE.SPEAKER, ROLE.CHAIR, ROLE.MASTER, ROLE.ADMIN].indexOf(role) < 0) throw appError_('INPUT', '請選擇身分。');
+  if (!name) throw appError_('INPUT', '請填寫姓名。');
+  if (phone.length < 9) throw appError_('INPUT', '請填寫完整的手機號碼。');
+  if (!req.help) checkFails_(line);
+
+  return withLock_(function () {
+    if (find_('人員', 'LINE編號', line)) throw appError_('LOGIN', '您已完成登入設定，請重新登入。');
+    var person = matchPerson_(name, phone, role);
+
+    if (!req.help && role !== ROLE.ADMIN && !person) {
+      addFail_(line);
+      return { state: 'nomatch' };
+    }
+    if (person && person['LINE編號']) {
+      checkFails_(line);
+      addFail_(line);
+      notifyAdmins_('「' + name + '」的名單已綁定其他 LINE，又有人用相同的姓名手機登入，請確認。');
+      return { state: 'taken' };
+    }
+    if (role === ROLE.SPEAKER && person && !req.help) {
+      bind_(person, line);
+      return { state: 'ok', token: sessionFor_(person), me: me_(person) };
+    }
+
+    var area = applyArea_(req, role, person);
+    rows_('登入申請').forEach(function (a) {
+      if (a['LINE編號'] === line && a['狀態'] === PENDING) update_('登入申請', a, { '狀態': '已取代' });
+    });
+    insert_('登入申請', {
+      '申請編號': newId_('A'), 'LINE編號': line, '姓名': name, '手機': phone, '申請身分': role,
+      '區協會': area['區協會'], '督導區': area['督導區'], '分會編號': area['分會編號'],
+      '人員編號': person ? person['人員編號'] : '', '狀態': PENDING, '申請時間': now_()
+    });
+    return { state: 'pending', role: role };
+  });
+}
+
+/** 申請要送給哪一區：以分會名單裡真實存在的區域為準。 */
+function applyArea_(req, role, person) {
+  if (role === ROLE.ADMIN) return { '區協會': '', '督導區': '', '分會編號': '' };
+  if (role === ROLE.CHAIR) {
+    var b = find_('分會', '分會編號', req.branchId);
+    if (!b) throw appError_('INPUT', '請選擇分會。');
+    return b;
+  }
+  var hit = rows_('分會').filter(function (x) {
+    return x['區協會'] === req.assoc && (x['督導區'] === req.district || (role === ROLE.MASTER && !req.district));
+  })[0];
+  if (!hit) throw appError_('INPUT', '請選擇區域。');
+  return { '區協會': hit['區協會'], '督導區': req.district || '', '分會編號': '' };
+}
+
+function bind_(person, line) {
+  update_('人員', person, { 'LINE編號': line, '綁定時間': now_(), '憑證版本': String(Number(person['憑證版本'] || 0) + 1) });
+}
+
+function roleView_(r) {
+  var b = r['分會編號'] ? find_('分會', '分會編號', r['分會編號']) : null;
+  var scope = r['身分'] === ROLE.ADMIN ? '全平台' : b ? b['分會'] : r['督導區'] || r['區協會'];
+  return { id: r['身分編號'], role: r['身分'], scope: scope };
+}
+
+function me_(person) {
+  var id = person['人員編號'];
+  var asked = rows_('登入申請').filter(function (a) { return a['人員編號'] === id && a['狀態'] === PENDING; })
+    .map(function (a) { return a['申請身分']; });
+  return {
+    name: person['姓名'], title: person['職稱'], assoc: person['區協會'], district: person['督導區'],
+    roles: rolesOf_(id, APPROVED).map(roleView_),
+    waiting: rolesOf_(id, PENDING).map(function (r) {
+      var v = roleView_(r);
+      v.asked = asked.indexOf(r['身分']) >= 0;
+      return v;
+    }),
+    notices: rows_('通知').filter(function (n) { return n['收件人編號'] === id; }).slice(-5).reverse()
+      .map(function (n) { return { text: n['內容'], at: n['時間'] }; })
+  };
+}
+
+/** 已登入的人，為名單上另一個待核准的身分送出申請（例如宣講員同時是會長）。 */
+function askRole_(req) {
+  requirePerson_(req.token);
+  return withLock_(function () {
+    var person = requirePerson_(req.token);
+    var r = rolesOf_(person['人員編號'], PENDING).filter(function (x) { return x['身分編號'] === req.askId; })[0];
+    if (!r) throw appError_('INPUT', '找不到這個身分。');
+    var dup = rows_('登入申請').some(function (a) {
+      return a['人員編號'] === person['人員編號'] && a['申請身分'] === r['身分'] && a['狀態'] === PENDING;
+    });
+    if (!dup) {
+      insert_('登入申請', {
+        '申請編號': newId_('A'), 'LINE編號': person['LINE編號'], '姓名': normName_(person['姓名']), '手機': normPhone_(person['手機']),
+        '申請身分': r['身分'], '區協會': r['區協會'], '督導區': r['督導區'], '分會編號': r['分會編號'],
+        '人員編號': person['人員編號'], '狀態': PENDING, '申請時間': now_()
+      });
+    }
+    return { me: me_(person) };
+  });
+}
+
+/** 誰能處理：宣講員與會長由該區法師或管理員；法師只能由管理員；管理員只能由試算表選單。 */
+function canHandle_(role, app) {
+  if (app['申請身分'] === ROLE.ADMIN) return false;
+  if (role['身分'] === ROLE.ADMIN) return true;
+  return role['身分'] === ROLE.MASTER && app['申請身分'] !== ROLE.MASTER && covers_(role, app);
+}
+
+/** 可對應的名單：同身分、同區、啟用中；尚未綁定，或已綁定的就是申請人本人。 */
+function candidates_(role, app) {
+  return rows_('身分').filter(function (r) {
+    if (r['身分'] !== app['申請身分']) return false;
+    if (role['身分'] !== ROLE.ADMIN && !covers_(role, r)) return false;
+    var p = find_('人員', '人員編號', r['人員編號']);
+    return p && p['啟用'] === '是' && (!p['LINE編號'] || p['LINE編號'] === app['LINE編號']);
+  }).map(function (r) {
+    var p = find_('人員', '人員編號', r['人員編號']);
+    return { person: p, role: r, sameName: normName_(p['姓名']) === app['姓名'], samePhone: !!app['手機'] && normPhone_(p['手機']) === app['手機'] };
+  });
+}
+
+function listApplications_(req) {
+  var role = requireRole_(requirePerson_(req.token), req.roleId, [ROLE.MASTER, ROLE.ADMIN]);
+  return {
+    items: rows_('登入申請').filter(function (a) { return a['狀態'] === PENDING && canHandle_(role, a); })
+      .slice(0, 50).map(function (a) {
+        var q = normName_(req.appId === a['申請編號'] ? req.search : '');
+        var list = candidates_(role, a).filter(function (c) {
+          if (a['人員編號']) return c.person['人員編號'] === a['人員編號'];
+          return c.sameName || c.samePhone || (q && normName_(c.person['姓名']).indexOf(q) >= 0);
+        });
+        var b = find_('分會', '分會編號', a['分會編號']);
+        return {
+          id: a['申請編號'], name: a['姓名'], phone: a['手機'], role: a['申請身分'], at: a['申請時間'],
+          area: [a['區協會'], a['督導區'], b ? b['分會'] : ''].filter(String).join('・'),
+          matched: !!a['人員編號'],
+          candidates: list.slice(0, 10).map(function (c) {
+            return { roleId: c.role['身分編號'], name: c.person['姓名'], phone: c.person['手機'], scope: roleView_(c.role).scope, sameName: c.sameName, samePhone: c.samePhone };
+          })
+        };
+      })
+  };
+}
+
+function decide_(req) {
+  requirePerson_(req.token);
+  return withLock_(function () {
+    var actor = requirePerson_(req.token);
+    var role = requireRole_(actor, req.roleId, [ROLE.MASTER, ROLE.ADMIN]);
+    var app = find_('登入申請', '申請編號', req.appId);
+    if (!app || !canHandle_(role, app)) throw appError_('FORBIDDEN', '您不能處理這筆申請。');
+    if (app['狀態'] !== PENDING) throw appError_('DONE', '這筆申請已經處理過了。');
+    if (req.approve !== true) {
+      finish_(app, REJECTED, actor['人員編號']);
+      return {};
+    }
+    var c = candidates_(role, app).filter(function (x) { return x.role['身分編號'] === req.candidateId; })[0];
+    if (!c || (app['人員編號'] && app['人員編號'] !== c.person['人員編號'])) {
+      throw appError_('INPUT', '請先選擇名單上的人。');
+    }
+    approve_(app, c.person, c.role, actor['人員編號']);
+    return {};
+  });
+}
+
+function approve_(app, person, role, actorId) {
+  var owner = find_('人員', 'LINE編號', app['LINE編號']);
+  if (owner && owner['人員編號'] !== person['人員編號']) throw appError_('DONE', '這個 LINE 已綁定名單上的另一位。');
+  if (!person['LINE編號']) bind_(person, app['LINE編號']);
+  if (role['核准狀態'] !== APPROVED) {
+    update_('身分', role, { '核准狀態': APPROVED, '核准人': actorId, '核准時間': now_() });
+  }
+  update_('登入申請', app, { '人員編號': person['人員編號'] });
+  finish_(app, APPROVED, actorId);
+}
+
+function finish_(app, status, actorId) {
+  update_('登入申請', app, { '狀態': status, '處理人': actorId, '處理時間': now_() });
+}
+
+function notifyAdmins_(text) {
+  insertMany_('通知', rows_('身分').filter(function (r) { return r['身分'] === ROLE.ADMIN && r['核准狀態'] === APPROVED; })
+    .map(function (r) { return { '通知編號': newId_('N'), '收件人編號': r['人員編號'], '內容': text, '時間': now_() }; }));
+}
+
+/** 管理員查名單。 */
+function searchPeople_(req) {
+  requireRole_(requirePerson_(req.token), req.roleId, [ROLE.ADMIN]);
+  var q = normName_(req.search);
+  if (!q) throw appError_('INPUT', '請輸入姓名。');
+  return {
+    items: rows_('人員').filter(function (p) { return normName_(p['姓名']).indexOf(q) >= 0; }).slice(0, 20).map(function (p) {
+      return {
+        id: p['人員編號'], name: p['姓名'], phone: p['手機'], area: [p['區協會'], p['督導區']].filter(String).join('・'),
+        roles: rows_('身分').filter(function (r) { return r['人員編號'] === p['人員編號']; }).map(function (r) { return r['身分']; }),
+        bound: !!p['LINE編號'], active: p['啟用'] === '是'
+      };
+    })
+  };
+}
+
+/** 解除綁定：舊的登入立即失效；會長、法師身分要重新核准。 */
+function unbind_(req) {
+  requirePerson_(req.token);
+  return withLock_(function () {
+    var actor = requirePerson_(req.token);
+    requireRole_(actor, req.roleId, [ROLE.ADMIN]);
+    var p = find_('人員', '人員編號', req.personId);
+    if (!p) throw appError_('INPUT', '找不到這個人。');
+    if (p['人員編號'] === actor['人員編號']) throw appError_('INPUT', '不能解除自己的綁定。');
+    update_('人員', p, { 'LINE編號': '', '綁定時間': '', '憑證版本': String(Number(p['憑證版本'] || 1) + 1) });
+    rolesOf_(p['人員編號'], APPROVED).forEach(function (r) {
+      if (r['身分'] !== ROLE.SPEAKER) update_('身分', r, { '核准狀態': PENDING, '核准人': '', '核准時間': '' });
+    });
+    rows_('登入申請').forEach(function (a) {
+      if (a['人員編號'] === p['人員編號'] && a['狀態'] === PENDING) finish_(a, REJECTED, actor['人員編號']);
+    });
+    return {};
+  });
+}
