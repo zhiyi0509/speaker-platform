@@ -25,8 +25,8 @@ function noticesFor_(person) {
   var id = person['人員編號'];
   var mine = {};
   rolesOf_(id, APPROVED).forEach(function (r) { if (r['身分'] === ROLE.SPEAKER) mine[ALL + r['區協會']] = 1; });
-  var open = {}, today = today_();
-  activeSessions_().forEach(function (s) { if (!s['認領人編號'] && s['日期'] >= today) open[s['場次編號']] = 1; });
+  var open = {};
+  activeSessions_().forEach(function (s) { if (!s['認領人編號'] && !started_(s)) open[s['場次編號']] = 1; });
   return rows_('通知').filter(function (n) {
     if (n['收件人編號'] === id) return true;
     // 重新開放的通知，在有人認領之後就不再顯示。
@@ -47,7 +47,7 @@ function sendMails_(mails) {
   mails.forEach(function (m) {
     try {
       if (MailApp.getRemainingDailyQuota() < 1) throw new Error('今日寄信額度已用完');
-      MailApp.sendEmail(m.to, m.subject, m.body);
+      MailApp.sendEmail(m.to, m.subject, m.body, { name: '宣講平台' });
       sent++;
     } catch (e) { console.error('寄信失敗：' + e.message); }
   });

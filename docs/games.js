@@ -54,7 +54,7 @@ window.Games = function (ui) {
       h('div', { class: 'card' }, h('div', {}, '🌳 每完成一次宣講紀錄，長出一棵樹'), h('div', {}, '🌸 每 ' + g.per + ' 位聽眾，開一朵花'), h('div', {}, '🏮 每寫一篇心得，點亮一盞燈')),
       h('p', {}, '福田種子：' + g.seeds + ' 顆'),
       g.seeds ? btn('🌱 種下一顆種子', function () { ui.run(function () { return ui.api('plantSeed').then(function (d) { data.garden = d.garden; garden(true); }); }); }, 'p')
-        : h('p', { class: 'note' }, '走完「宣講一日行」，每天可以得到一顆種子。'), back());
+        : h('p', { class: 'note' }, '每走完一次「宣講一日行」，就得到一顆種子。'), back());
   }
 
   // ── 宣講一日行 ──
@@ -78,10 +78,9 @@ window.Games = function (ui) {
       btn(i + 1 < Q.length ? '下一站' : '完成一日行', function () { stage(i + 1); }, 'p'));
   }
   function finish() {
-    var had = data.garden.playedToday;
     return ui.api('finishStages').then(function (d) {
       data.garden = d.garden;
-      page('🎉 圓滿一日行', h('div', { class: 'info' }, had ? '您又走完了一次，溫故知新！今天的種子已經領過了，明天再來會有新的種子。' : '您走完了宣講的一整天，得到一顆福田種子！'),
+      page('🎉 圓滿一日行', h('div', { class: 'info' }, '您走完了宣講的一整天，得到一顆福田種子！'),
         btn('到花園看看', garden, 'p'), btn('再走一次', function () { stage(0); }), back());
     });
   }

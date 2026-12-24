@@ -1,12 +1,7 @@
 /** 場次：查看、認領、取消、改派、修改。聯合宣講整組一起處理。 */
-var CANCEL_DAYS = 7;   // 宣講幾天前可自行取消（含當天數）
 var REMOVED = '已撤下';
 
 function today_() { return now_().slice(0, 10); }
-function daysTo_(date) {
-  function n(s) { var p = s.split('-').map(Number); return Date.UTC(p[0], p[1] - 1, p[2]) / 86400000; }
-  return n(date) - n(today_());
-}
 function activeSessions_() { return rows_('場次').filter(function (s) { return s['狀態'] !== REMOVED; }); }
 function branchOf_(s) { return find_('分會', '分會編號', s['分會編號']); }
 
@@ -42,7 +37,7 @@ function listSessions_(req) {
   var items = all.filter(function (s) {
     if (!speaker) return covers_(role, branches[s['分會編號']]);
     if (s['認領人編號']) return s['認領人編號'] === person['人員編號'];
-    return s['日期'] >= today && (!s['開放時間'] || s['開放時間'] <= now);
+    return !started_(s) && (!s['開放時間'] || s['開放時間'] <= now);
   }).map(function (s) {
     var b = branches[s['分會編號']];
     var mine = speaker && s['認領人編號'] === person['人員編號'];
@@ -72,7 +67,7 @@ function listSessions_(req) {
       v.started = started_(s);
       v.own = s['認領人編號'] === person['人員編號'];
     }
-    v.canCancel = mine && daysTo_(s['日期']) >= CANCEL_DAYS;
+    v.canCancel = mine && !started_(s);
     return v;
   });
   items.sort(function (a, b) { return (a.date + a.time).localeCompare(b.date + b.time); });
@@ -88,7 +83,7 @@ function claim_(req) {
     group.forEach(function (s) {
       if (s['認領人編號'] === person['人員編號']) throw appError_('DONE', '您已經認領這一場了。');
       if (s['認領人編號']) throw appError_('TAKEN', '這一場剛剛被其他宣講員認領了，請選其他場次。');
-      if (s['日期'] < today_()) throw appError_('GONE', '這一場的日期已經過了。');
+      if (started_(s)) throw appError_('GONE', '這一場已經開始，不能再認領。');
       if (s['開放時間'] > now) throw appError_('GONE', '這一場還沒有開放認領。');
     });
     assertFree_(person, group);
@@ -116,7 +111,7 @@ function logCancel_(group, actorId, reason) {
   }));
 }
 
-/** 取消：宣講員 7 天前可自行取消；法師與管理員隨時可以。取消後立即重新開放。 */
+/** 取消：宣講員在開講前隨時可自行取消；法師與管理員也可以。會長與法師會收到通知。取消後立即重新開放。 */
 function cancel_(req) {
   var mails = withLock_(function () {
     var actor = requirePerson_(req.token);
@@ -124,7 +119,7 @@ function cancel_(req) {
     var group = groupOf_(req.id), old = group[0]['認領人編號'];
     if (role['身分'] === ROLE.SPEAKER) {
       if (old !== actor['人員編號']) throw appError_('FORBIDDEN', '這不是您認領的場次。');
-      if (daysTo_(group[0]['日期']) < CANCEL_DAYS) throw appError_('LATE', '距離宣講不到 ' + CANCEL_DAYS + ' 天，請聯絡輔導法師協助取消或改派。');
+      if (started_(group[0])) throw appError_('GONE', '宣講時間已經開始，不能取消。');
     } else {
       assertManage_(role, group);
       if (!old) throw appError_('DONE', '這一場目前沒有人認領。');
@@ -190,7 +185,7 @@ function findSpeakers_(req) {
   if (!q) throw appError_('INPUT', '請輸入姓名。');
   return {
     items: speakersIn_(role).filter(function (p) { return normName_(p['姓名']).indexOf(q) >= 0; }).slice(0, 20).map(function (p) {
-      return { id: p['人員編號'], name: p['姓名'], phone: p['手機'], district: p['督導區'], joined: !!p['LINE編號'] };
+      return { id: p['人員編號'], name: p['姓名'], phone: p['手機'], district: p['督導區'], joined: bound_(p) };
     })
   };
 }

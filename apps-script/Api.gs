@@ -5,7 +5,7 @@ function doPost(e) {
     resetDb_();
     var req = JSON.parse((e && e.postData && e.postData.contents) || '{}');
     var routes = {
-      login: login_, register: register_, askRole: askRole_,
+      login: login_, sendCode: sendCode_, options: options_, signup: signup_, setPassword: setPassword_, resetPassword: resetPassword_, addLogin: addLogin_, register: register_, askRole: askRole_,
       me: function (r) { return { me: me_(requirePerson_(r.token)) }; },
       sessions: listSessions_, applications: listApplications_, decide: decide_,
       searchPeople: searchPeople_, unbind: unbind_, saveEmail: saveEmail_,

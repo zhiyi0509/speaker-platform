@@ -6,6 +6,7 @@ function onOpen() {
     .addItem('3. 匯入名單', 'menuImport')
     .addItem('4. 核准管理員', 'menuApproveAdmin')
     .addItem('5. 列出沒有會長的分會', 'menuNoChair')
+    .addItem('6. 設定 Google 登入', 'menuGoogle')
     .addSeparator()
     .addItem('載入假資料（測試用）', 'menuFakeData')
     .addToUi();
@@ -20,6 +21,16 @@ function menuLine() {
   var id = r.getResponseText().trim();
   if (!/^\d+$/.test(id)) { ui.alert('Channel ID 應該是純數字，請再確認。'); return; }
   PropertiesService.getScriptProperties().setProperty('LINE_CHANNEL_ID', id);
+  ui.alert('已設定完成。');
+}
+
+function menuGoogle() {
+  var ui = SpreadsheetApp.getUi();
+  var r = ui.prompt('請貼上 Google 的「用戶端 ID」（結尾是 .apps.googleusercontent.com）', ui.ButtonSet.OK_CANCEL);
+  if (r.getSelectedButton() !== ui.Button.OK) return;
+  var id = r.getResponseText().trim();
+  if (!/^[\w-]+\.apps\.googleusercontent\.com$/.test(id)) { ui.alert('格式不對。請複製「用戶端 ID」，不是「用戶端密鑰」。'); return; }
+  PropertiesService.getScriptProperties().setProperty('GOOGLE_CLIENT_ID', id);
   ui.alert('已設定完成。');
 }
 
@@ -70,7 +81,7 @@ function approveAdmin_(appId) {
   var app = find_('登入申請', '申請編號', appId);
   if (!app || app['狀態'] !== PENDING || app['申請身分'] !== ROLE.ADMIN) return;
   var person = rows_('人員').filter(function (p) {
-    return !p['LINE編號'] && p['啟用'] === '是' && normName_(p['姓名']) === app['姓名'] && normPhone_(p['手機']) === app['手機'];
+    return !bound_(p) && p['啟用'] === '是' && normName_(p['姓名']) === app['姓名'] && normPhone_(p['手機']) === app['手機'];
   })[0] || insert_('人員', { '人員編號': newId_('P'), '姓名': app['姓名'], '手機': app['手機'], '啟用': '是', '憑證版本': '1' });
   var role = rows_('身分').filter(function (r) { return r['人員編號'] === person['人員編號'] && r['身分'] === ROLE.ADMIN; })[0] ||
     insert_('身分', { '身分編號': newId_('R'), '人員編號': person['人員編號'], '身分': ROLE.ADMIN, '核准狀態': PENDING });

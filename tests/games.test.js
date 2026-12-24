@@ -1,16 +1,14 @@
 const test = require('node:test'), assert = require('node:assert/strict'), { setup, ok } = require('./helpers');
 
-test('花園只算真實紀錄；種子每天一顆；沒有種子不能種', () => {
+test('花園只算真實紀錄；種子不限次數；沒有種子不能種', () => {
   const a = setup(), g0 = ok(a.wang.call('games')).garden;
   assert.deepEqual([g0.talks, g0.flowers, g0.lanterns, g0.seeds], [0, 0, 0, 0]);
   a.fresh(g => g.insert_('場次', { '場次編號': 'P', '分會編號': a.branch('蓮花分會'), '日期': a.day(-1), '時間': '19:00', '認領人編號': a.wang.id }));
   ok(a.wang.call('saveRecord', { id: 'P', title: 'x', audience: '120' })); ok(a.wang.call('saveReflection', { id: 'P', text: 'x' }));
   assert.equal(a.wang.call('plantSeed').code, 'INPUT');
-  ok(a.wang.call('finishStages')); assert.equal(ok(a.wang.call('finishStages')).garden.seeds, 1);
+  ok(a.wang.call('finishStages')); assert.equal(ok(a.wang.call('finishStages')).garden.seeds, 2);
   const g1 = ok(a.wang.call('plantSeed')).garden;
-  assert.deepEqual([g1.talks, g1.audience, g1.flowers, g1.lanterns, g1.seeds], [1, 120, 3, 1, 0]);
-  a.fresh(g => g.update_('遊戲進度', g.rows_('遊戲進度')[0], { '最後遊玩日': '2020-01-01' }));
-  assert.equal(ok(a.wang.call('finishStages')).garden.seeds, 1);
+  assert.deepEqual([g1.talks, g1.audience, g1.flowers, g1.lanterns, g1.seeds], [1, 120, 3, 1, 1]);
   assert.equal(ok(a.li.call('games')).garden.flowers, 0);
   assert.equal(a.north.call('games').code, 'FORBIDDEN');
 });

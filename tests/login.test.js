@@ -115,7 +115,10 @@ test('場次依身分限制，未認領前不送出會長資料', () => {
 
 test('解除綁定與停用立即生效；只有管理員能查名單', () => {
   const a = create(), ad = admin(a), n = north(a, ad), d = ok(reg(a, 'U1', WANG));
-  assert.equal(a.raw({ action: 'searchPeople', ...n, search: '王' }).code, 'FORBIDDEN');
+  assert.equal(a.raw({ action: 'searchPeople', ...d, roleId: d.me.roles[0].id, search: '王' }).code, 'FORBIDDEN');
+  // 法師只查得到自己區的人，也不能解除綁定
+  assert.deepEqual(ok(a.raw({ action: 'searchPeople', ...n, search: '示範' })).items.map(p => p.name).sort(), ['李示範', '林示範', '王示範', '陳示範'].sort());
+  assert.equal(a.raw({ action: 'unbind', ...n, personId: ok(a.raw({ action: 'searchPeople', ...n, search: '王' })).items[0].id }).code, 'FORBIDDEN');
   const p = ok(a.raw({ action: 'searchPeople', ...ad, search: '王示範' })).items[0];
   ok(a.raw({ action: 'unbind', ...ad, personId: p.id }));
   assert.equal(a.raw({ action: 'me', token: d.token }).code, 'LOGIN');
