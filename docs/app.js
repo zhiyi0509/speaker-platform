@@ -176,19 +176,31 @@
   // ── 登入後 ──
   function top(back) {
     return h('div', { class: 'top' }, h('span', {}, me.name + (role ? '（' + role.role + '）' : '')),
-      back ? btn('回首頁', function () { home(); }) : btn('登出', logout));
+      back ? btn('回首頁', function () { goHome(); }) : btn('登出', logout));
   }
   function logout() {
     save(KEY, ''); save(ROLE_KEY, '');
     try { if (!window.liff.isInClient()) window.liff.logout(); } catch (e) { /* 未登入 LINE */ }
     welcome('您已登出。');
   }
-  function home() {
+  function manager() { return role && (role.role === '輔導法師' || role.role === '管理員'); }
+  // 回首頁前重新取得通知；連線失敗時仍可回到首頁。
+  function goHome(msg) { return run(function () { return api('me').then(function (d) { setMe(d.me); home(msg); }); }); }
+  function emailForm() {
+    show(top(true), h('h1', {}, '通知信箱'), h('p', {}, '有宣講員取消或場次異動時，會寄信到這裡。'),
+      h('form', { onsubmit: function (e) {
+        e.preventDefault();
+        run(function () { return api('saveEmail', { email: val('email') }).then(function (d) { setMe(d.me); home('通知信箱已儲存。'); }); });
+      } }, h('label', { for: 'email' }, 'Email（不想收信就留空白）'), h('input', { id: 'email', type: 'email', autocomplete: 'email', value: me.email || '' }), h('button', { class: 'p' }, '儲存')));
+  }
+  function home(msg) {
     var others = me.roles.filter(function (r) { return !role || r.id !== role.id; });
-    show(top(), h('h1', {}, '宣講認領平台'),
+    show(top(), h('h1', {}, '宣講認領平台'), msg ? h('div', { class: 'info', role: 'status' }, msg) : null,
       role ? h('p', {}, h('span', { class: 'tag' }, role.role + '・' + role.scope)) : h('p', {}, '您的身分還在等候核准。'),
-      role ? btn('📅 看場次', function () { run(sessions); }, 'p') : null,
-      role && (role.role === '輔導法師' || role.role === '管理員') ? btn('✅ 登入申請', function () { run(applications); }) : null,
+      role ? btn(role.role === '宣講員' ? '📅 認領場次' : '📅 看場次', function () { run(function () { return sessions('open'); }); }, 'p') : null,
+      role && role.role === '宣講員' ? btn('🙋 我的認領', function () { run(function () { return sessions('mine'); }); }) : null,
+      manager() ? btn('📤 上傳每月場次', uploadHome) : null,
+      manager() ? btn('✅ 登入申請', function () { run(applications); }) : null,
       role && role.role === '管理員' ? btn('🔎 查名單', people) : null,
       others.length ? h('h2', {}, '切換身分') : null,
       others.map(function (r) { return btn(r.role + '・' + r.scope, function () { role = r; save(ROLE_KEY, r.id); home(); }); }),
@@ -198,7 +210,8 @@
           : btn('申請使用：' + r.role + '・' + r.scope, function () { run(function () { return api('askRole', { askId: r.id }).then(function (d) { setMe(d.me); home(); }); }); });
       }),
       me.notices.length ? h('h2', {}, '通知') : null,
-      me.notices.map(function (n) { return h('div', { class: 'card' }, n.text, h('div', { class: 'note' }, n.at)); }));
+      me.notices.map(function (n) { return h('div', { class: 'card' }, n.text, h('div', { class: 'note' }, n.at)); }),
+      role && role.role !== '宣講員' ? btn('✉️ 通知信箱：' + (me.email || '尚未設定'), emailForm) : null);
   }
 
   function day(s) { var p = s.split('-').map(Number); return p[1] + ' 月 ' + p[2] + ' 日（' + '日一二三四五六'[new Date(p[0], p[1] - 1, p[2]).getDay()] + '）'; }
@@ -206,25 +219,200 @@
   function fmt(n) { return /^09\d{8}$/.test(n) ? n.slice(0, 4) + '-' + n.slice(4) : n; }
   function tel(n) { return h('a', { class: 'tel', href: 'tel:' + n.replace(/[^\d+]/g, '') }, fmt(n)); }
 
-  function sessions() {
+  // ── 場次 ──
+  function sessions(view, area, msg) {
     return api('sessions').then(function (d) {
-      var box = h('div', {});
-      function draw(area) {
-        var list = d.items.filter(function (s) { return !area || s.district === area; });
-        box.textContent = '';
-        if (!list.length) box.appendChild(h('p', {}, '目前沒有場次。'));
-        list.forEach(function (s) {
-          box.appendChild(h('div', { class: 'card' }, h('b', { class: 't' }, s.branch), h('div', { class: 'note' }, s.assoc + '・' + s.district),
-            h('div', {}, '📅 ' + day(s.date) + ' ' + s.time), h('div', {}, '📍 ' + s.place),
-            s.chairPhone ? h('div', {}, '👤 ' + s.chair + ' 會長　☎ ', tel(s.chairPhone)) : null,
-            h('span', { class: 'tag' }, s.mine ? '我已認領' : s.speaker ? '已認領・' + s.speaker : '待認領')));
+      d.items.forEach(function (s) { s.jointNames = s.jointNames || []; });
+      var speaker = role.role === '宣講員', box = h('div', { 'aria-live': 'polite' });
+      var views = speaker ? [] : [['', '全部'], ['open', '待認領'], ['taken', '已認領'], ['past', '已過日期']];
+      if (!speaker && view === 'open') view = '';
+      function draw() {
+        var list = d.items.filter(function (s) {
+          if (area && s.district !== area) return false;
+          if (view === 'mine') return s.mine;
+          if (view === 'past') return s.past;
+          if (s.past) return false;
+          return view === 'open' ? !s.claimed : view === 'taken' ? s.claimed : true;
         });
+        box.textContent = '';
+        box.appendChild(h('p', {}, list.length ? '共 ' + list.length + ' 場' : '目前沒有場次。'));
+        list.forEach(function (s) { box.appendChild(sessionCard(s, function (m) { return sessions(view, area, m); })); });
       }
       var areas = uniq(d.items.map(function (s) { return s.district; }));
-      show(top(true), h('h1', {}, '場次'),
-        areas.length > 1 ? select('area', '督導區', '全部', areas.map(function (a) { return [a, a]; }), function () { draw(this.value); }) : null, box);
-      draw('');
+      show(top(true), h('h1', {}, view === 'mine' ? '我的認領' : speaker ? '認領場次' : '場次'),
+        msg ? h('div', { class: 'info', role: 'status' }, msg) : null,
+        areas.length > 1 && view !== 'mine' ? select('area', '督導區', '全部', areas.map(function (a) { return [a, a]; }), function () { area = this.value; draw(); }) : null,
+        views.length ? [h('label', { for: 'view' }, '狀態'), h('select', { id: 'view', onchange: function () { view = this.value; draw(); } }, views.map(function (v) { return h('option', { value: v[0] }, v[1]); }))] : null, box);
+      if (area && document.getElementById('area')) document.getElementById('area').value = area;
+      if (views.length) document.getElementById('view').value = view;
+      draw();
     });
+  }
+  function facts(s) {
+    return [h('b', { class: 't' }, s.branch), h('div', { class: 'note' }, s.assoc + '・' + s.district),
+      s.jointNames.length > 1 ? h('div', { class: 'info' }, '聯合宣講（整組一起認領）：' + s.jointNames.join('、')) : null,
+      h('div', {}, '📅 ' + day(s.date) + ' ' + s.time), h('div', {}, '📍 ' + s.place)];
+  }
+  function sessionCard(s, reload) {
+    function act(action, ask, done, extra) {
+      if (!confirm(ask)) return;
+      run(function () {
+        return api(action, Object.assign({ id: s.id }, extra)).then(function () { return reload(done); }, function (e) {
+          // 被別人搶先或資料已變動：重新整理清單並說明原因
+          if (e.code === 'TAKEN' || e.code === 'GONE') return reload(e.message);
+          throw e;
+        });
+      });
+    }
+    var what = s.branch + '，' + day(s.date) + ' ' + s.time;
+    return h('div', { class: 'card' }, facts(s),
+      s.chairPhone ? h('div', {}, '👤 ' + s.chair + ' 會長　☎ ', tel(s.chairPhone)) : null,
+      s.speaker && !s.mine ? h('div', {}, '🎤 ' + s.speaker + (s.speakerPhone ? '　☎ ' : ''), s.speakerPhone ? tel(s.speakerPhone) : null) : null,
+      s.updatedAt ? h('div', { class: 'err' }, '資料已更新（' + s.updatedAt + '）') : null,
+      h('span', { class: 'tag' }, s.past ? '日期已過' : s.mine ? '我已認領' : s.claimed ? '已認領' : s.openAt ? s.openAt + ' 開放認領' : '待認領'),
+      role.role === '宣講員' && !s.claimed ? btn('我來認領', function () { act('claim', '確定認領嗎？\n' + what, '認領成功！請到「我的認領」查看會長電話，並提早聯絡會長。'); }, 'p') : null,
+      s.canCancel ? btn('取消認領', function () { cancelForm(s, reload); }) : null,
+      s.mine && !s.past && !s.canCancel ? h('p', { class: 'note' }, '距離宣講不到 7 天，如需取消請聯絡輔導法師。') : null,
+      manager() && !s.past ? h('details', {}, h('summary', {}, '管理這一場'),
+        s.claimed || s.openAt ? null : share(s),
+        btn(s.claimed ? '改派宣講員' : '指派宣講員', function () { assignForm(s, reload); }),
+        s.claimed ? btn('取消認領', function () { cancelForm(s, reload); }) : null,
+        btn('修改日期、時間、地點', function () { editForm(s, reload); }),
+        s.claimed ? null : btn('撤下這一場', function () { act('removeSession', '撤下後宣講員就看不到。確定嗎？\n' + what, '已撤下。'); })) : null);
+  }
+  function share(s) {
+    var text = '【宣講場次開放認領】\n' + (s.jointNames.length > 1 ? '聯合宣講：' + s.jointNames.join('、') : s.branch) + '\n' + day(s.date) + ' ' + s.time + '\n' + s.place + '\n請到平台認領：https://liff.line.me/' + C.LIFF_ID;
+    return h('a', { class: 'btn', href: 'https://line.me/R/share?text=' + encodeURIComponent(text), target: '_blank', rel: 'noopener' }, '分享到 LINE 群組');
+  }
+  function cancelForm(s, reload) {
+    show(top(true), h('h1', {}, '取消認領'), h('div', { class: 'card' }, facts(s)),
+      h('p', {}, '取消後會立刻開放給其他宣講員認領，並通知法師和會長。'),
+      h('form', { onsubmit: function (e) {
+        e.preventDefault();
+        run(function () {
+          return api('cancel', { id: s.id, reason: val('reason') }).then(function () {
+            show(top(true), h('h1', {}, '已取消'), h('p', {}, '場次已重新開放，也通知了法師和會長。您也可以分享到群組，讓更多人知道。'), share(s), btn('回場次', function () { run(function () { return reload(); }); }));
+          });
+        });
+      } }, h('label', { for: 'reason' }, '原因（可以不填）'), h('input', { id: 'reason', maxlength: 200 }), h('button', { class: 'p' }, '確定取消')),
+      btn('不取消，返回', function () { run(function () { return reload(); }); }));
+  }
+  function assignForm(s, reload) {
+    var box = h('div', {});
+    show(top(true), h('h1', {}, s.claimed ? '改派宣講員' : '指派宣講員'), h('div', { class: 'card' }, facts(s), s.speaker ? h('div', {}, '目前：' + s.speaker) : null),
+      h('form', { onsubmit: function (e) {
+        e.preventDefault();
+        run(function () {
+          return api('findSpeakers', { search: val('q') }).then(function (d) {
+            box.textContent = '';
+            if (!d.items.length) box.appendChild(h('p', {}, '您的區域內找不到這位宣講員。'));
+            d.items.forEach(function (p) {
+              box.appendChild(h('div', { class: 'card' }, h('b', { class: 't' }, p.name), h('div', {}, p.district + '　' + fmt(p.phone)),
+                p.joined ? null : h('div', { class: 'note' }, '還沒登入過平台，請另外打電話通知。'),
+                btn('選 ' + p.name, function () {
+                  if (confirm('確定由「' + p.name + '」宣講嗎？')) run(function () { return api('assign', { id: s.id, personId: p.id }).then(function () { return reload('已指派給 ' + p.name + '。'); }); });
+                }, 'p')));
+            });
+          });
+        });
+      } }, h('label', { for: 'q' }, '搜尋宣講員姓名'), h('input', { id: 'q', required: true }), h('button', { class: 'p' }, '搜尋')), box,
+      btn('返回', function () { run(function () { return reload(); }); }));
+  }
+  function editForm(s, reload) {
+    show(top(true), h('h1', {}, '修改場次'), h('div', { class: 'card' }, facts(s)),
+      s.jointNames.length > 1 ? h('p', { class: 'err' }, '這是聯合宣講，會整組一起修改。') : null,
+      s.claimed ? h('p', {}, '已經有人認領，儲存後會通知宣講員和會長。') : null,
+      h('form', { onsubmit: function (e) {
+        e.preventDefault();
+        run(function () { return api('editSession', { id: s.id, date: val('date'), time: val('time'), place: val('place') }).then(function () { return reload('已儲存。'); }); });
+      } }, h('label', { for: 'date' }, '日期'), h('input', { id: 'date', type: 'date', required: true, value: s.date }),
+        h('label', { for: 'time' }, '時間'), h('input', { id: 'time', type: 'time', required: true, value: s.time }),
+        h('label', { for: 'place' }, '地點'), h('input', { id: 'place', required: true, maxlength: 100, value: s.place }), h('button', { class: 'p' }, '儲存')),
+      btn('返回', function () { run(function () { return reload(); }); }));
+  }
+
+  // ── 上傳場次 ──
+  var draft = null;
+  function uploadHome() {
+    var now = new Date(), months = [0, 1, 2].map(function (i) { var d = new Date(now.getFullYear(), now.getMonth() + i, 1); return [d.getFullYear() + '-' + ('0' + (d.getMonth() + 1)).slice(-2), d.getFullYear() + ' 年 ' + (d.getMonth() + 1) + ' 月']; });
+    function start(fn) {
+      var month = val('month');
+      run(function () {
+        return api('uploadStart').then(function (d) {
+          if (!d.branches.length) throw { message: '您負責的區域還沒有分會名單，請聯絡管理員。' };
+          draft = { month: month, branches: d.branches, rows: [] };
+          return fn();
+        });
+      });
+    }
+    function check(rows) { return api('checkUpload', { rows: rows, month: draft.month }).then(function (d) { draft.rows = d.items; editor(); }); }
+    var file = h('input', { type: 'file', id: 'file', accept: '.xlsx', hidden: '', onchange: function () {
+      var f = file.files[0];
+      if (f) start(function () { return window.readXlsx(f).then(fromExcel).then(check); });
+      file.value = '';
+    } });
+    show(top(true), h('h1', {}, '上傳場次'),
+      h('label', { for: 'month' }, '1. 選擇月份'), h('select', { id: 'month' }, months.map(function (m) { return h('option', { value: m[0] }, m[1]); })),
+      h('h2', {}, '2. 選擇方式'),
+      btn('沿用上個月的場次', function () { start(function () { return api('copyMonth', { month: draft.month }).then(function (d) { draft.rows = d.items; editor(); }); }); }, 'p'),
+      btn('單場新增', function () { start(function () { draft.rows = [blank()]; editor(); }); }),
+      btn('上傳 Excel（建議用電腦）', function () { file.click(); }), file,
+      h('a', { class: 'btn', href: 'template.xlsx', download: '宣講場次範本.xlsx' }, '下載 Excel 範本'),
+      h('p', { class: 'note' }, '會長姓名和電話會從名單自動帶入，不用填。送出前可以先檢查和修改。'));
+    document.getElementById('month').value = months[1][0];
+  }
+  function blank() { return { branchId: '', date: '', time: '', place: '', joint: '', errors: [] }; }
+  function fromExcel(rows) {
+    var cols = { assoc: '區協會', district: '督導區', temple: '別分院', branch: '分會', date: '日期', time: '時間', place: '地點', joint: '聯合場次編號' };
+    var at = rows.findIndex(function (r) { return r.indexOf('分會') >= 0 && r.indexOf('日期') >= 0; });
+    if (at < 0) throw { message: '找不到欄位名稱，請使用下載的範本，不要刪除第一列。' };
+    var list = rows.slice(at + 1).map(function (r) {
+      var o = {};
+      Object.keys(cols).forEach(function (k) { o[k] = r[rows[at].indexOf(cols[k])] || ''; });
+      return o;
+    }).filter(function (o) { return o.branch || o.date || o.place; });
+    if (!list.length) throw { message: 'Excel 裡沒有場次資料。' };
+    return list;
+  }
+  function collect() {
+    draft.rows.forEach(function (r, i) {
+      if (!document.getElementById('b' + i)) return;
+      r.branchId = val('b' + i); r.date = val('d' + i); r.time = val('t' + i); r.place = val('p' + i); r.joint = val('j' + i);
+    });
+    draft.openAt = val('openAt');
+  }
+  function editor(msg) {
+    var bad = draft.rows.filter(function (r) { return r.errors.length; }).length, dup = draft.rows.filter(function (r) { return r.dup; }).length;
+    var many = uniq(draft.branches.map(function (b) { return b.district; })).length > 1;
+    function field(id, label, type, v) { return [h('label', { for: id }, label), h('input', { id: id, type: type, value: v || '', maxlength: 100 })]; }
+    show(top(true), h('h1', {}, '確認場次'),
+      h('p', {}, '共 ' + draft.rows.length + ' 場' + (dup ? '，其中 ' + dup + ' 場已上傳過，會自動略過' : '')),
+      msg ? h('p', { class: 'err', role: 'alert' }, msg) : bad ? h('p', { class: 'err' }, '有 ' + bad + ' 場需要修正，請看紅字。') : null,
+      draft.rows.map(function (r, i) {
+        var sel = h('select', { id: 'b' + i }, h('option', { value: '' }, r.branch && !r.branchId ? '請選擇（檔案寫「' + r.branch + '」）' : '請選擇'),
+          draft.branches.map(function (b) { return h('option', { value: b.id, selected: b.id === r.branchId ? '' : undefined }, b.name + (many ? '（' + b.district + '）' : '')); }));
+        return h('div', { class: 'card' }, h('b', { class: 't' }, '第 ' + (i + 1) + ' 場'),
+          r.errors.map(function (e) { return h('div', { class: 'err' }, '⚠ ' + e); }),
+          r.dup ? h('div', { class: 'info' }, '這一場已上傳過，會略過') : null,
+          r.warn ? h('div', { class: 'info' }, r.warn + '，宣講員認領後會看不到電話') : null,
+          h('label', { for: 'b' + i }, '分會'), sel, r.chair ? h('div', { class: 'note' }, '會長：' + r.chair) : null,
+          field('d' + i, '日期', 'date', r.date), field('t' + i, '時間', 'time', r.time), field('p' + i, '地點', 'text', r.place),
+          h('details', r.joint ? { open: '' } : {}, h('summary', {}, '聯合宣講才需要填'), field('j' + i, '聯合場次編號（同一組填相同的字，例如 A）', 'text', r.joint)),
+          btn('刪除第 ' + (i + 1) + ' 場', function () { collect(); draft.rows.splice(i, 1); editor(); }));
+      }),
+      btn('＋ 再加一場', function () { collect(); draft.rows.push(blank()); editor(); document.getElementById('b' + (draft.rows.length - 1)).scrollIntoView({ block: 'center' }); }),
+      h('label', { for: 'openAt' }, '開放認領時間（空白代表立即開放）'), h('input', { id: 'openAt', type: 'datetime-local', value: draft.openAt || '' }),
+      btn('確認發布', function () {
+        collect();
+        if (!draft.rows.length) return fail({ message: '目前沒有場次，請先加一場。' });
+        if (!confirm('確定發布嗎？' + (draft.openAt ? '\n' + draft.openAt.replace('T', ' ') + ' 開放認領' : '\n宣講員馬上就能認領'))) return;
+        run(function () {
+          return api('publish', { rows: draft.rows, month: draft.month, openAt: draft.openAt }).then(function (d) {
+            if (d.items) { draft.rows = d.items; return editor('還沒有發布，請先修正紅字的地方。'); }
+            return goHome('已發布 ' + d.published + ' 場' + (d.skipped ? '，略過重複 ' + d.skipped + ' 場' : '') + '。');
+          });
+        });
+      }, 'p'));
   }
 
   function applications(appId, search) {

@@ -1,7 +1,7 @@
 /** 試算表上方「宣講平台」選單。只有能開啟試算表的人看得到。 */
 function onOpen() {
   SpreadsheetApp.getUi().createMenu('宣講平台')
-    .addItem('1. 建立分頁', 'menuSetup')
+    .addItem('1. 建立或更新分頁', 'menuSetup')
     .addItem('2. 設定 LINE Channel ID', 'menuLine')
     .addItem('3. 匯入名單', 'menuImport')
     .addItem('4. 核准管理員', 'menuApproveAdmin')
@@ -10,7 +10,7 @@ function onOpen() {
     .addToUi();
 }
 
-function menuSetup() { setup_(); SpreadsheetApp.getUi().alert('分頁已建立完成。'); }
+function menuSetup() { setup_(); SpreadsheetApp.getUi().alert('分頁已建立完成，資料沒有被更動。'); }
 
 function menuLine() {
   var ui = SpreadsheetApp.getUi();
@@ -61,7 +61,8 @@ function approveAdmin_(appId) {
 function setup_() {
   var ss = SpreadsheetApp.getActiveSpreadsheet();
   Object.keys(TABLES).forEach(function (name) {
-    if (ss.getSheetByName(name)) return;
+    var old = ss.getSheetByName(name);
+    if (old) { addColumns_(old, TABLES[name]); return; }
     var sheet = ss.insertSheet(name);
     var head = TABLES[name];
     // 全部設為純文字，電話才不會掉開頭的 0，日期也不會被改格式。
@@ -74,6 +75,17 @@ function setup_() {
     props.setProperty('TOKEN_SECRET', Utilities.getUuid() + Utilities.getUuid());
   }
   resetDb_();
+}
+
+/** 程式更新後補上新欄位，原有資料不動。 */
+function addColumns_(sheet, wanted) {
+  var head = sheet.getDataRange().getValues()[0].map(String);
+  wanted.filter(function (h) { return head.indexOf(h) < 0; }).forEach(function (h) {
+    head.push(h);
+    if (sheet.getMaxColumns() < head.length) sheet.insertColumnAfter(sheet.getMaxColumns());
+    sheet.getRange(1, head.length, sheet.getMaxRows(), 1).setNumberFormat('@');
+    sheet.getRange(1, head.length, 1, 1).setValues([[h]]).setFontWeight('bold').setBackground('#e3efe9');
+  });
 }
 
 /** 把「名單匯入」分頁轉成人員、身分、分會。已匯入的列會略過，可以重複執行。 */

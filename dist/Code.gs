@@ -16,12 +16,12 @@ var TABLES = {
   '人員': ['人員編號', '姓名', '手機', '職稱', 'Email', '區協會', '督導區', '啟用', 'LINE編號', '綁定時間', '憑證版本'],
   '身分': ['身分編號', '人員編號', '身分', '區協會', '督導區', '分會編號', '核准狀態', '核准人', '核准時間'],
   '分會': ['分會編號', '區協會', '督導區', '別分院', '分會'],
-  '場次': ['場次編號', '聯合場次編號', '分會編號', '日期', '時間', '地點', '會長姓名', '會長電話', '開放時間', '認領人編號', '認領時間', '更新時間'],
+  '場次': ['場次編號', '聯合場次編號', '分會編號', '日期', '時間', '地點', '會長姓名', '會長電話', '開放時間', '認領人編號', '認領時間', '更新時間', '狀態', '上傳人編號'],
   '宣講紀錄': ['場次編號', '聯合場次編號', '宣講員編號', '篇名', '聽眾人數', '填寫時間'],
   '宣講心得': ['場次編號', '宣講員編號', '心得', '填寫時間', '更新時間'],
   '回饋': ['場次編號', '回饋人編號', '身分', '內容', '填寫時間', '更新時間'],
   '取消紀錄': ['場次編號', '宣講員編號', '取消人編號', '原因', '取消時間'],
-  '通知': ['通知編號', '收件人編號', '內容', '時間'],
+  '通知': ['通知編號', '收件人編號', '內容', '時間', '場次編號'],
   '題庫': ['關卡', '情境', '選項', '建議答案', '回饋語'],
   '遊戲進度': ['人員編號', '種子數', '已種下數', '最後遊玩日'],
   '登入申請': ['申請編號', 'LINE編號', '姓名', '手機', '申請身分', '區協會', '督導區', '分會編號', '人員編號', '狀態', '申請時間', '處理人', '處理時間'],
@@ -343,8 +343,8 @@ function me_(person) {
       v.asked = asked.indexOf(r['身分']) >= 0;
       return v;
     }),
-    notices: rows_('通知').filter(function (n) { return n['收件人編號'] === id; }).slice(-5).reverse()
-      .map(function (n) { return { text: n['內容'], at: n['時間'] }; })
+    email: person['Email'],
+    notices: noticesFor_(person)
   };
 }
 
@@ -448,11 +448,6 @@ function finish_(app, status, actorId) {
   update_('登入申請', app, { '狀態': status, '處理人': actorId, '處理時間': now_() });
 }
 
-function notifyAdmins_(text) {
-  insertMany_('通知', rows_('身分').filter(function (r) { return r['身分'] === ROLE.ADMIN && r['核准狀態'] === APPROVED; })
-    .map(function (r) { return { '通知編號': newId_('N'), '收件人編號': r['人員編號'], '內容': text, '時間': now_() }; }));
-}
-
 /** 管理員查名單。 */
 function searchPeople_(req) {
   requireRole_(requirePerson_(req.token), req.roleId, [ROLE.ADMIN]);
@@ -489,37 +484,436 @@ function unbind_(req) {
   });
 }
 
-/** 場次清單（本階段只有查看；上傳、認領在下一階段）。 */
+/** 平台內通知與 Email。 */
+var ALL = '全體宣講員:';   // 後面接區協會；只存一筆，不必替幾百人各寫一筆
+
+function notify_(ids, text, session) {
+  var seen = {};
+  insertMany_('通知', ids.filter(function (id) { return id && !seen[id] && (seen[id] = 1); }).map(function (id) {
+    return { '通知編號': newId_('N'), '收件人編號': id, '內容': text, '時間': now_(), '場次編號': session ? session['場次編號'] : '' };
+  }));
+}
+
+function notifyAdmins_(text) {
+  notify_(rows_('身分').filter(function (r) { return r['身分'] === ROLE.ADMIN && r['核准狀態'] === APPROVED; })
+    .map(function (r) { return r['人員編號']; }), text);
+}
+
+function holders_(group, roleName) {
+  return rows_('身分').filter(function (r) {
+    return r['身分'] === roleName && r['核准狀態'] === APPROVED && group.some(function (s) { return covers_(r, branchOf_(s)); });
+  }).map(function (r) { return r['人員編號']; });
+}
+function mastersOf_(group) { return holders_(group, ROLE.MASTER); }
+function chairsOf_(group) { return holders_(group, ROLE.CHAIR); }
+
+function noticesFor_(person) {
+  var id = person['人員編號'];
+  var mine = {};
+  rolesOf_(id, APPROVED).forEach(function (r) { if (r['身分'] === ROLE.SPEAKER) mine[ALL + r['區協會']] = 1; });
+  var open = {}, today = today_();
+  activeSessions_().forEach(function (s) { if (!s['認領人編號'] && s['日期'] >= today) open[s['場次編號']] = 1; });
+  return rows_('通知').filter(function (n) {
+    if (n['收件人編號'] === id) return true;
+    // 重新開放的通知，在有人認領之後就不再顯示。
+    return mine[n['收件人編號']] && open[n['場次編號']];
+  }).slice(-8).reverse().map(function (n) { return { text: n['內容'], at: n['時間'] }; });
+}
+
+function mailsFor_(ids, subject, text) {
+  var seen = {};
+  return ids.map(function (id) { return find_('人員', '人員編號', id); })
+    .filter(function (p) { return p && p['啟用'] === '是' && isEmail_(p['Email']) && !seen[p['Email']] && (seen[p['Email']] = 1); })
+    .map(function (p) { return { to: p['Email'], subject: '【宣講平台】' + subject, body: p['姓名'] + ' 您好：\n\n' + text + '\n\n請登入宣講平台查看。這是系統自動寄出的信件。' }; });
+}
+
+/** 在鎖外面寄信。寄信失敗不影響已完成的取消或改派，平台內仍有通知。 */
+function sendMails_(mails) {
+  var sent = 0;
+  mails.forEach(function (m) {
+    try {
+      if (MailApp.getRemainingDailyQuota() < 1) throw new Error('今日寄信額度已用完');
+      MailApp.sendEmail(m.to, m.subject, m.body);
+      sent++;
+    } catch (e) { console.error('寄信失敗：' + e.message); }
+  });
+  return sent;
+}
+
+function isEmail_(s) { return /^[^\s@,;<>"']+@[^\s@,;<>"']+\.[^\s@,;<>"']+$/.test(s || '') && s.length <= 120; }
+
+function saveEmail_(req) {
+  requirePerson_(req.token);
+  return withLock_(function () {
+    var person = requirePerson_(req.token);
+    var email = String(req.email || '').normalize('NFKC').trim();
+    if (email && !isEmail_(email)) throw appError_('INPUT', 'Email 格式不正確，請再檢查一次。');
+    update_('人員', person, { 'Email': email });
+    return { me: me_(person) };
+  });
+}
+
+/** 場次：查看、認領、取消、改派、修改。聯合宣講整組一起處理。 */
+var CANCEL_DAYS = 7;   // 宣講幾天前可自行取消（含當天數）
+var REMOVED = '已撤下';
+
+function today_() { return now_().slice(0, 10); }
+function daysTo_(date) {
+  function n(s) { var p = s.split('-').map(Number); return Date.UTC(p[0], p[1] - 1, p[2]) / 86400000; }
+  return n(date) - n(today_());
+}
+function activeSessions_() { return rows_('場次').filter(function (s) { return s['狀態'] !== REMOVED; }); }
+function branchOf_(s) { return find_('分會', '分會編號', s['分會編號']); }
+
+/** 同一組聯合宣講的全部場次；一般場次就只有自己。 */
+function groupOf_(id) {
+  var s = activeSessions_().filter(function (x) { return x['場次編號'] === String(id); })[0];
+  if (!s) throw appError_('GONE', '這個場次已經不存在，請重新整理。');
+  if (!s['聯合場次編號']) return [s];
+  return activeSessions_().filter(function (x) { return x['聯合場次編號'] === s['聯合場次編號']; });
+}
+
+function groupText_(group) {
+  return group.map(function (s) { return branchOf_(s)['分會']; }).join('、') + ' ' + group[0]['日期'] + ' ' + group[0]['時間'];
+}
+
 function listSessions_(req) {
   var person = requirePerson_(req.token);
   var role = requireRole_(person, req.roleId);
   var speaker = role['身分'] === ROLE.SPEAKER;
-  var now = now_();
-  var today = now.slice(0, 10);
-  var branches = {};
+  var now = now_(), today = today_();
+  var branches = {}, names = {}, joint = {};
   rows_('分會').forEach(function (b) { branches[b['分會編號']] = b; });
-  var names = {};
-  rows_('人員').forEach(function (p) { names[p['人員編號']] = p['姓名']; });
+  rows_('人員').forEach(function (p) { names[p['人員編號']] = p; });
+  var all = activeSessions_().filter(function (s) { return branches[s['分會編號']]; });
+  all.forEach(function (s) {
+    var j = s['聯合場次編號'];
+    if (j) (joint[j] = joint[j] || []).push(branches[s['分會編號']]['分會']);
+  });
 
-  var items = rows_('場次').filter(function (s) {
-    var b = branches[s['分會編號']];
-    if (!b) return false;
-    if (!speaker) return covers_(role, b);
+  var items = all.filter(function (s) {
+    if (!speaker) return covers_(role, branches[s['分會編號']]);
     if (s['認領人編號']) return s['認領人編號'] === person['人員編號'];
     return s['日期'] >= today && (!s['開放時間'] || s['開放時間'] <= now);
   }).map(function (s) {
     var b = branches[s['分會編號']];
-    var mine = s['認領人編號'] === person['人員編號'];
+    var mine = speaker && s['認領人編號'] === person['人員編號'];
+    var who = names[s['認領人編號']];
     var v = {
-      id: s['場次編號'], joint: s['聯合場次編號'], assoc: b['區協會'], district: b['督導區'], temple: b['別分院'], branch: b['分會'],
-      date: s['日期'], time: s['時間'], place: s['地點'], mine: mine, speaker: names[s['認領人編號']] || ''
+      id: s['場次編號'], joint: s['聯合場次編號'], jointNames: joint[s['聯合場次編號']] || [],
+      assoc: b['區協會'], district: b['督導區'], temple: b['別分院'], branch: b['分會'],
+      date: s['日期'], time: s['時間'], place: s['地點'], mine: mine, claimed: !!s['認領人編號'],
+      speaker: who ? who['姓名'] : '', updatedAt: s['認領人編號'] ? s['更新時間'] : '',
+      past: s['日期'] < today
     };
     // 宣講員認領之前，連資料都不送到手機，不是只在畫面隱藏。
     if (!speaker || mine) { v.chair = s['會長姓名']; v.chairPhone = s['會長電話']; }
+    if (!speaker) {
+      v.speakerPhone = who ? who['手機'] : '';
+      v.openAt = s['開放時間'] > now ? s['開放時間'] : '';
+    }
+    v.canCancel = mine && daysTo_(s['日期']) >= CANCEL_DAYS;
     return v;
   });
   items.sort(function (a, b) { return (a.date + a.time).localeCompare(b.date + b.time); });
   return { items: items };
+}
+
+/** 認領：在鎖裡面重新讀資料再判斷，兩個人同時按只有一位成功。 */
+function claim_(req) {
+  return withLock_(function () {
+    var person = requirePerson_(req.token);
+    requireRole_(person, req.roleId, [ROLE.SPEAKER]);
+    var group = groupOf_(req.id), now = now_();
+    group.forEach(function (s) {
+      if (s['認領人編號'] === person['人員編號']) throw appError_('DONE', '您已經認領這一場了。');
+      if (s['認領人編號']) throw appError_('TAKEN', '這一場剛剛被其他宣講員認領了，請選其他場次。');
+      if (s['日期'] < today_()) throw appError_('GONE', '這一場的日期已經過了。');
+      if (s['開放時間'] > now) throw appError_('GONE', '這一場還沒有開放認領。');
+    });
+    assertFree_(person, group);
+    setSpeaker_(group, person['人員編號']);
+    notify_(chairsOf_(group), person['姓名'] + ' 已認領：' + groupText_(group), group[0]);
+    return {};
+  });
+}
+
+function assertFree_(person, group) {
+  var clash = activeSessions_().some(function (s) {
+    return s['認領人編號'] === person['人員編號'] && s['日期'] === group[0]['日期'] && s['時間'] === group[0]['時間'] && group.indexOf(s) < 0;
+  });
+  if (clash) throw appError_('CLASH', '同一天同一時間已經認領了另一場。');
+}
+
+function setSpeaker_(group, personId) {
+  group.forEach(function (s) { update_('場次', s, { '認領人編號': personId, '認領時間': personId ? now_() : '', '更新時間': '' }); });
+}
+
+function logCancel_(group, actorId, reason) {
+  insertMany_('取消紀錄', group.map(function (s) {
+    return { '場次編號': s['場次編號'], '宣講員編號': s['認領人編號'], '取消人編號': actorId, '原因': reason, '取消時間': now_() };
+  }));
+}
+
+/** 取消：宣講員 7 天前可自行取消；法師與管理員隨時可以。取消後立即重新開放。 */
+function cancel_(req) {
+  var mails = withLock_(function () {
+    var actor = requirePerson_(req.token);
+    var role = requireRole_(actor, req.roleId, [ROLE.SPEAKER, ROLE.MASTER, ROLE.ADMIN]);
+    var group = groupOf_(req.id), old = group[0]['認領人編號'];
+    if (role['身分'] === ROLE.SPEAKER) {
+      if (old !== actor['人員編號']) throw appError_('FORBIDDEN', '這不是您認領的場次。');
+      if (daysTo_(group[0]['日期']) < CANCEL_DAYS) throw appError_('LATE', '距離宣講不到 ' + CANCEL_DAYS + ' 天，請聯絡輔導法師協助取消或改派。');
+    } else {
+      assertManage_(role, group);
+      if (!old) throw appError_('DONE', '這一場目前沒有人認領。');
+    }
+    var reason = String(req.reason || '').trim().slice(0, 200);
+    logCancel_(group, actor['人員編號'], reason);
+    setSpeaker_(group, '');
+    var name = find_('人員', '人員編號', old)['姓名'];
+    var text = name + ' 已取消宣講，場次重新開放認領：' + groupText_(group) + (reason ? '（原因：' + reason + '）' : '');
+    var to = mastersOf_(group).concat(chairsOf_(group));
+    notify_(to, text, group[0]);
+    if (old !== actor['人員編號']) notify_([old], '法師已取消您的宣講：' + groupText_(group), group[0]);
+    var assocs = {};
+    group.forEach(function (s) { assocs[branchOf_(s)['區協會']] = 1; });
+    notify_(Object.keys(assocs).map(function (a) { return ALL + a; }), '有場次重新開放認領：' + groupText_(group), group[0]);
+    return mailsFor_(to, '宣講取消通知', text);
+  });
+  return { mailed: sendMails_(mails) };
+}
+
+function assertManage_(role, group) {
+  if (!group.every(function (s) { return covers_(role, branchOf_(s)); })) throw appError_('FORBIDDEN', '這個場次不在您負責的區域。');
+  if (group[0]['日期'] < today_()) throw appError_('GONE', '這一場的日期已經過了，不能再更改。');
+}
+
+/** 改派或直接指派宣講員。 */
+function assign_(req) {
+  var mails = withLock_(function () {
+    var actor = requirePerson_(req.token);
+    var role = requireRole_(actor, req.roleId, [ROLE.MASTER, ROLE.ADMIN]);
+    var group = groupOf_(req.id), old = group[0]['認領人編號'];
+    assertManage_(role, group);
+    var next = speakersIn_(role).filter(function (p) { return p['人員編號'] === req.personId; })[0];
+    if (!next) throw appError_('INPUT', '請選擇您區域內的宣講員。');
+    if (old === next['人員編號']) throw appError_('DONE', '這一場已經是這位宣講員。');
+    assertFree_(next, group);
+    if (old) {
+      logCancel_(group, actor['人員編號'], '改派給 ' + next['姓名']);
+      notify_([old], '您的宣講已由法師改派給其他宣講員：' + groupText_(group), group[0]);
+    }
+    setSpeaker_(group, next['人員編號']);
+    notify_([next['人員編號']], '法師已將這一場指派給您：' + groupText_(group), group[0]);
+    var text = '宣講員已' + (old ? '改派' : '指派') + '為 ' + next['姓名'] + '：' + groupText_(group);
+    var to = mastersOf_(group).concat(chairsOf_(group));
+    notify_(to, text, group[0]);
+    return mailsFor_(to, '宣講員異動通知', text);
+  });
+  return { mailed: sendMails_(mails) };
+}
+
+function speakersIn_(role) {
+  var ids = {};
+  rows_('身分').forEach(function (r) {
+    if (r['身分'] === ROLE.SPEAKER && r['核准狀態'] === APPROVED && covers_(role, r)) ids[r['人員編號']] = 1;
+  });
+  return rows_('人員').filter(function (p) { return ids[p['人員編號']] && p['啟用'] === '是'; });
+}
+
+function findSpeakers_(req) {
+  var role = requireRole_(requirePerson_(req.token), req.roleId, [ROLE.MASTER, ROLE.ADMIN]);
+  var q = normName_(req.search);
+  if (!q) throw appError_('INPUT', '請輸入姓名。');
+  return {
+    items: speakersIn_(role).filter(function (p) { return normName_(p['姓名']).indexOf(q) >= 0; }).slice(0, 20).map(function (p) {
+      return { id: p['人員編號'], name: p['姓名'], phone: p['手機'], district: p['督導區'], joined: !!p['LINE編號'] };
+    })
+  };
+}
+
+/** 修改日期、時間、地點。聯合宣講整組一起改。 */
+function editSession_(req) {
+  var mails = withLock_(function () {
+    var role = requireRole_(requirePerson_(req.token), req.roleId, [ROLE.MASTER, ROLE.ADMIN]);
+    var group = groupOf_(req.id);
+    assertManage_(role, group);
+    var before = groupText_(group);
+    var next = { '日期': normDate_(req.date), '時間': normTime_(req.time), '地點': String(req.place || '').trim().slice(0, 100) };
+    if (!next['日期'] || next['日期'] < today_()) throw appError_('INPUT', '請填寫今天以後的日期。');
+    if (!next['時間']) throw appError_('INPUT', '請填寫時間，例如 19:00。');
+    if (!next['地點']) throw appError_('INPUT', '請填寫地點。');
+    var same = group.every(function (s) { return Object.keys(next).every(function (k) { return s[k] === next[k]; }); });
+    if (same) return [];
+    activeSessions_().forEach(function (s) {
+      if (group.indexOf(s) < 0 && s['日期'] === next['日期'] && s['時間'] === next['時間'] &&
+        group.some(function (g) { return g['分會編號'] === s['分會編號']; })) throw appError_('INPUT', '這個分會同一時間已經有另一場。');
+    });
+    var who = group[0]['認領人編號'];
+    group.forEach(function (s) {
+      update_('場次', s, { '日期': next['日期'], '時間': next['時間'], '地點': next['地點'], '更新時間': who ? now_() : '' });
+    });
+    if (!who) return [];
+    var text = '場次資料已更新。原本：' + before + '；現在：' + groupText_(group) + '，地點：' + next['地點'];
+    var to = [who].concat(chairsOf_(group));
+    notify_(to, text, group[0]);
+    return mailsFor_(to, '宣講場次更新通知', text);
+  });
+  return { mailed: sendMails_(mails) };
+}
+
+/** 撤下上傳錯誤的場次；資料保留在試算表，只標示狀態。 */
+function removeSession_(req) {
+  return withLock_(function () {
+    var role = requireRole_(requirePerson_(req.token), req.roleId, [ROLE.MASTER, ROLE.ADMIN]);
+    var group = groupOf_(req.id);
+    assertManage_(role, group);
+    if (group[0]['認領人編號']) throw appError_('INPUT', '已經有人認領，請先取消認領再撤下。');
+    group.forEach(function (s) { update_('場次', s, { '狀態': REMOVED }); });
+    return {};
+  });
+}
+
+/** 法師上傳場次：沿用上月、Excel、單場新增都走同一套檢查與發布。 */
+var MAX_ROWS = 300;
+
+function pad_(n) { return ('0' + n).slice(-2); }
+
+/** 接受 2027/1/5、2027-01-05、民國 116/1/5、1/5（用所選月份的年）、Excel 日期數字。 */
+function normDate_(v, month) {
+  var s = String(v === undefined || v === null ? '' : v).normalize('NFKC').trim();
+  if (/^\d{5}(\.\d+)?$/.test(s)) return new Date(Math.round((Math.floor(Number(s)) - 25569) * 86400000)).toISOString().slice(0, 10);
+  var p = s.replace(/[年月\/.]/g, '-').replace(/日.*$/, '').replace(/[ T(].*$/, '').split('-').map(Number);
+  if (p.length === 2 && month) p.unshift(Number(String(month).slice(0, 4)));
+  if (p.length !== 3 || p.some(isNaN)) return '';
+  if (p[0] > 0 && p[0] < 1000) p[0] += 1911;
+  var d = new Date(Date.UTC(p[0], p[1] - 1, p[2]));
+  if (d.getUTCFullYear() !== p[0] || d.getUTCMonth() !== p[1] - 1 || d.getUTCDate() !== p[2]) return '';
+  return p[0] + '-' + pad_(p[1]) + '-' + pad_(p[2]);
+}
+
+/** 接受 19:00、19:00:00、下午7:00、7:00 PM、Excel 時間小數。 */
+function normTime_(v) {
+  var s = String(v === undefined || v === null ? '' : v).normalize('NFKC').trim();
+  var h, m;
+  if (/^0?\.\d+$/.test(s)) { var t = Math.round(Number(s) * 1440); h = Math.floor(t / 60); m = t % 60; }
+  else {
+    var x = /^(上午|早上|中午|下午|晚上)?\s*(\d{1,2}):(\d{2})(?::\d{2})?\s*(am|pm)?$/i.exec(s);
+    if (!x) return '';
+    h = Number(x[2]); m = Number(x[3]);
+    if ((/下午|晚上|中午/.test(x[1] || '') || /pm/i.test(x[4] || '')) && h < 12 && !(x[1] === '中午' && h === 11)) h += 12;
+    if ((/上午|早上/.test(x[1] || '') || /am/i.test(x[4] || '')) && h === 12) h = 0;
+  }
+  return h < 24 && m < 60 ? pad_(h) + ':' + pad_(m) : '';
+}
+
+function uploadRole_(req) { return requireRole_(requirePerson_(req.token), req.roleId, [ROLE.MASTER, ROLE.ADMIN]); }
+
+function uploadStart_(req) {
+  var role = uploadRole_(req);
+  return { branches: rows_('分會').filter(function (b) { return covers_(role, b); }).map(branchView_) };
+}
+
+/** 沿用上月：依「第幾個星期幾」推算新日期。 */
+function copyMonth_(req) {
+  var role = uploadRole_(req);
+  if (!/^\d{4}-(0[1-9]|1[0-2])$/.test(req.month || '')) throw appError_('INPUT', '請選擇月份。');
+  var y = Number(req.month.slice(0, 4)), m = Number(req.month.slice(5));
+  var prev = new Date(Date.UTC(y, m - 2, 1)).toISOString().slice(0, 7);
+  var rows = activeSessions_().filter(function (s) {
+    var b = branchOf_(s);
+    return s['日期'].slice(0, 7) === prev && b && covers_(role, b);
+  }).map(function (s) {
+    var day = Number(s['日期'].slice(8));
+    var week = new Date(s['日期'] + 'T00:00:00Z').getUTCDay();
+    var first = new Date(Date.UTC(y, m - 1, 1)).getUTCDay();
+    var d = 1 + (week - first + 7) % 7 + Math.floor((day - 1) / 7) * 7;
+    var ok = d <= new Date(Date.UTC(y, m, 0)).getUTCDate();
+    return { branchId: s['分會編號'], date: ok ? req.month + '-' + pad_(d) : '', time: s['時間'], place: s['地點'], joint: s['聯合場次編號'] };
+  });
+  if (!rows.length) throw appError_('INPUT', prev.replace('-', ' 年 ') + ' 月沒有您區域的場次可以沿用，請改用其他方式。');
+  return { items: checkRows_(role, rows, req.month) };
+}
+
+function checkRows_(role, rows, month) {
+  if (!Array.isArray(rows) || !rows.length) throw appError_('INPUT', '沒有可以上傳的場次。');
+  if (rows.length > MAX_ROWS) throw appError_('INPUT', '一次最多 ' + MAX_ROWS + ' 筆，請分次上傳。');
+  var mine = rows_('分會').filter(function (b) { return covers_(role, b); });
+  var exist = {}, groups = {}, today = today_();
+  activeSessions_().forEach(function (s) { exist[[s['分會編號'], s['日期'], s['時間']].join('|')] = 1; });
+
+  var out = rows.map(function (r) {
+    r = r || {};
+    function t(k) { return String(r[k] === undefined || r[k] === null ? '' : r[k]).trim().slice(0, 100); }
+    var hits = mine.filter(function (b) {
+      if (t('branchId')) return b['分會編號'] === t('branchId');
+      return normName_(b['分會']) === normName_(t('branch')) && (!t('district') || normName_(b['督導區']) === normName_(t('district'))) &&
+        (!t('assoc') || normName_(b['區協會']) === normName_(t('assoc')));
+    });
+    var b = hits.length === 1 ? hits[0] : null;
+    var v = {
+      branchId: b ? b['分會編號'] : '', branch: b ? b['分會'] : t('branch'), district: b ? b['督導區'] : t('district'),
+      date: normDate_(r.date, month), time: normTime_(r.time), place: t('place'), joint: t('joint'), errors: [], warn: '', dup: false
+    };
+    if (!b) v.errors.push(hits.length ? '有同名的分會，請選擇' : '您負責的名單裡沒有這個分會，請選擇');
+    if (!v.date) v.errors.push('請填寫日期'); else if (v.date < today) v.errors.push('日期已經過了');
+    if (!v.time) v.errors.push('請填寫時間');
+    if (!v.place) v.errors.push('請填寫地點');
+    if (b) { var c = chairInfo_(b['分會編號']); v.chair = c ? c['姓名'] : ''; if (!c) v.warn = '名單上還沒有這個分會的會長'; }
+    if (!v.errors.length) {
+      var k = [v.branchId, v.date, v.time].join('|');
+      v.dup = !!exist[k];
+      exist[k] = 1;
+    }
+    if (v.joint) (groups[v.joint] = groups[v.joint] || []).push(v);
+    return v;
+  });
+  Object.keys(groups).forEach(function (j) {
+    var g = groups[j], msg = '';
+    var ids = {};
+    g.forEach(function (v) { ids[v.branchId || v.branch] = 1; });
+    var dups = g.filter(function (v) { return v.dup; }).length;
+    if (Object.keys(ids).length < 2) msg = '聯合宣講至少要有兩個分會';
+    else if (g.some(function (v) { return v.date !== g[0].date || v.time !== g[0].time; })) msg = '同一組聯合宣講的日期和時間要相同';
+    else if (dups && dups < g.length) msg = '同一組聯合宣講有部分場次已經上傳過';
+    if (msg) g.forEach(function (v) { v.errors.push(msg); });
+  });
+  return out;
+}
+
+/** 會長資料以名單為準；停用的人不帶入。 */
+function chairInfo_(branchId) {
+  var r = rows_('身分').filter(function (x) {
+    var p = x['身分'] === ROLE.CHAIR && x['分會編號'] === branchId && find_('人員', '人員編號', x['人員編號']);
+    return p && p['啟用'] === '是';
+  }).pop();
+  return r ? find_('人員', '人員編號', r['人員編號']) : null;
+}
+
+function checkUpload_(req) { return { items: checkRows_(uploadRole_(req), req.rows, req.month) }; }
+
+function publish_(req) {
+  return withLock_(function () {
+    var actor = requirePerson_(req.token);
+    var role = uploadRole_(req);
+    var items = checkRows_(role, req.rows, req.month);
+    if (items.some(function (v) { return v.errors.length; })) return { published: 0, items: items };
+    var openAt = String(req.openAt || '').replace('T', ' ').slice(0, 16);
+    if (openAt && !/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}$/.test(openAt)) throw appError_('INPUT', '開放時間格式不正確。');
+    var joint = {};
+    var add = items.filter(function (v) { return !v.dup; });
+    insertMany_('場次', add.map(function (v) {
+      var c = chairInfo_(v.branchId) || {};
+      if (v.joint && !joint[v.joint]) joint[v.joint] = newId_('J');
+      return {
+        '場次編號': newId_('S'), '聯合場次編號': v.joint ? joint[v.joint] : '', '分會編號': v.branchId,
+        '日期': v.date, '時間': v.time, '地點': v.place, '會長姓名': c['姓名'], '會長電話': c['手機'],
+        '開放時間': openAt, '上傳人編號': actor['人員編號']
+      };
+    }));
+    return { published: add.length, skipped: items.length - add.length };
+  });
 }
 
 /** 網頁呼叫的唯一入口。前端以 text/plain 傳 JSON，避免瀏覽器先送 OPTIONS（Apps Script 不支援）。 */
@@ -532,7 +926,10 @@ function doPost(e) {
       login: login_, register: register_, askRole: askRole_,
       me: function (r) { return { me: me_(requirePerson_(r.token)) }; },
       sessions: listSessions_, applications: listApplications_, decide: decide_,
-      searchPeople: searchPeople_, unbind: unbind_
+      searchPeople: searchPeople_, unbind: unbind_, saveEmail: saveEmail_,
+      claim: claim_, cancel: cancel_, assign: assign_, findSpeakers: findSpeakers_,
+      editSession: editSession_, removeSession: removeSession_,
+      uploadStart: uploadStart_, copyMonth: copyMonth_, checkUpload: checkUpload_, publish: publish_
     };
     if (!Object.prototype.hasOwnProperty.call(routes, req.action)) throw appError_('INPUT', '沒有這項功能。');
     out = { ok: true, data: routes[req.action](req) };
@@ -548,7 +945,7 @@ function doGet() { return ContentService.createTextOutput('宣講平台後端運
 /** 試算表上方「宣講平台」選單。只有能開啟試算表的人看得到。 */
 function onOpen() {
   SpreadsheetApp.getUi().createMenu('宣講平台')
-    .addItem('1. 建立分頁', 'menuSetup')
+    .addItem('1. 建立或更新分頁', 'menuSetup')
     .addItem('2. 設定 LINE Channel ID', 'menuLine')
     .addItem('3. 匯入名單', 'menuImport')
     .addItem('4. 核准管理員', 'menuApproveAdmin')
@@ -557,7 +954,7 @@ function onOpen() {
     .addToUi();
 }
 
-function menuSetup() { setup_(); SpreadsheetApp.getUi().alert('分頁已建立完成。'); }
+function menuSetup() { setup_(); SpreadsheetApp.getUi().alert('分頁已建立完成，資料沒有被更動。'); }
 
 function menuLine() {
   var ui = SpreadsheetApp.getUi();
@@ -608,7 +1005,8 @@ function approveAdmin_(appId) {
 function setup_() {
   var ss = SpreadsheetApp.getActiveSpreadsheet();
   Object.keys(TABLES).forEach(function (name) {
-    if (ss.getSheetByName(name)) return;
+    var old = ss.getSheetByName(name);
+    if (old) { addColumns_(old, TABLES[name]); return; }
     var sheet = ss.insertSheet(name);
     var head = TABLES[name];
     // 全部設為純文字，電話才不會掉開頭的 0，日期也不會被改格式。
@@ -621,6 +1019,17 @@ function setup_() {
     props.setProperty('TOKEN_SECRET', Utilities.getUuid() + Utilities.getUuid());
   }
   resetDb_();
+}
+
+/** 程式更新後補上新欄位，原有資料不動。 */
+function addColumns_(sheet, wanted) {
+  var head = sheet.getDataRange().getValues()[0].map(String);
+  wanted.filter(function (h) { return head.indexOf(h) < 0; }).forEach(function (h) {
+    head.push(h);
+    if (sheet.getMaxColumns() < head.length) sheet.insertColumnAfter(sheet.getMaxColumns());
+    sheet.getRange(1, head.length, sheet.getMaxRows(), 1).setNumberFormat('@');
+    sheet.getRange(1, head.length, 1, 1).setValues([[h]]).setFontWeight('bold').setBackground('#e3efe9');
+  });
 }
 
 /** 把「名單匯入」分頁轉成人員、身分、分會。已匯入的列會略過，可以重複執行。 */

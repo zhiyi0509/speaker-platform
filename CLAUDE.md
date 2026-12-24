@@ -53,13 +53,14 @@ https://monthly-dharma-claims-1117.zhiyi1.chatgpt.site/claim （ChatGPT Sites，
 - 分頁與欄位以 `apps-script/Config.gs` 的 TABLES 為準。
 
 ## 製作進度
-1. 【程式完成，尚未在真實 LINE／Google 環境測試】試算表、後端、LINE 登入、名單核對與核准、查名單與解除綁定、場次查看（唯讀）。
-2. 場次上傳、認領、取消、通知、紀錄、心得、回饋、次數。
-3. 三個小遊戲。
-4. Google 登入，再來 Email 驗證碼。
+1. 【完成；使用者已用真實 LINE 登入並成為管理員】試算表、後端、LINE 登入、名單核對與核准、查名單與解除綁定。
+2. 【程式完成，待使用者更新後端並實測】場次上傳（沿用上月、Excel、單場）、認領、取消、改派、修改、撤下、平台通知、Email 通知、分享到 LINE。
+3. 宣講紀錄、心得、回饋、次數。
+4. 三個小遊戲。
+5. Google 登入，再來 Email 驗證碼。
 
 ## 開發方式
-- 測試：`node --test tests/login.test.js`（以記憶體模擬試算表，執行真正的 .gs）。
+- 測試：`node --test tests/*.test.js`（以記憶體模擬試算表，執行真正的 .gs）。
 - 本機預覽：`node tests/dev-server.js`，開 http://localhost:8080/?u=U1 。
 - 改了 `apps-script/*.gs` 要執行 `node tests/build.js` 更新 `dist/Code.gs`（使用者貼到 Apps Script 的檔案）。
 - 改了 `docs/` 要把檔案複製到 speaker-platform-web 根目錄並推送到 main。該儲存庫是公開的，不可放交接檔、名單或密碼。

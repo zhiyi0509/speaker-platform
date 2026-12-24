@@ -26,3 +26,5 @@ input,select{width:100%;min-height:58px;font:inherit;padding:10px 12px;margin:4p
 #busy{position:fixed;left:50%;bottom:32px;transform:translateX(-50%);background:var(--ink);color:var(--bg);border-radius:12px;padding:12px 20px;white-space:nowrap}
 label.pick{display:flex;gap:12px;align-items:center;min-height:58px;font-weight:400;margin:8px 0;padding:8px 12px;border:2px solid var(--g);border-radius:12px}
 label.pick input{width:28px;height:28px;min-height:0;flex:none;margin:0}
+details{margin:12px 0}
+summary{min-height:48px;padding:10px 0;cursor:pointer;font-weight:700;text-decoration:underline}

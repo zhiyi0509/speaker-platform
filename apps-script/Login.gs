@@ -127,8 +127,8 @@ function me_(person) {
       v.asked = asked.indexOf(r['身分']) >= 0;
       return v;
     }),
-    notices: rows_('通知').filter(function (n) { return n['收件人編號'] === id; }).slice(-5).reverse()
-      .map(function (n) { return { text: n['內容'], at: n['時間'] }; })
+    email: person['Email'],
+    notices: noticesFor_(person)
   };
 }
 
@@ -230,11 +230,6 @@ function approve_(app, person, role, actorId) {
 
 function finish_(app, status, actorId) {
   update_('登入申請', app, { '狀態': status, '處理人': actorId, '處理時間': now_() });
-}
-
-function notifyAdmins_(text) {
-  insertMany_('通知', rows_('身分').filter(function (r) { return r['身分'] === ROLE.ADMIN && r['核准狀態'] === APPROVED; })
-    .map(function (r) { return { '通知編號': newId_('N'), '收件人編號': r['人員編號'], '內容': text, '時間': now_() }; }));
 }
 
 /** 管理員查名單。 */
