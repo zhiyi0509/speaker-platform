@@ -86,6 +86,18 @@ function now_() { return Utilities.formatDate(new Date(), 'Asia/Taipei', 'yyyy-M
 
 function normName_(s) { return String(s || '').normalize('NFKC').replace(/\s+/g, ''); }
 
+/** 比對地名用：忽略空格與「臺／台」的差別。 */
+function normPlace_(s) { return normName_(s).replace(/臺/g, '台'); }
+
+/** 直接在「分會」分頁手填的分會沒有編號，在這裡補上。沒有編號會讓不同分會混在一起。 */
+function fillBranchIds_() {
+  var seen = {};
+  rows_('分會').forEach(function (b) {
+    if (b['分會'] && (!b['分會編號'] || seen[b['分會編號']])) update_('分會', b, { '分會編號': newId_('B') });
+    seen[b['分會編號']] = 1;
+  });
+}
+
 /** 手機統一成 0912345678；容許連字號、全形、+886，以及 Excel 掉了開頭的 0。 */
 function normPhone_(s) {
   var d = String(s || '').normalize('NFKC').replace(/\D/g, '');

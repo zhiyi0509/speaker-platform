@@ -472,7 +472,7 @@
     function card(r, i) {
       var open = r.errors.length || r.fresh;
       var sel = h('select', { id: 'b' + i }, h('option', { value: '' }, r.branch && !r.branchId ? '請選擇（檔案寫「' + r.branch + '」）' : '請選擇'),
-        draft.branches.map(function (b) { return h('option', { value: b.id, selected: b.id === r.branchId ? '' : undefined }, b.name + (many ? '（' + b.district + '）' : '')); }));
+        draft.branches.map(function (b) { return h('option', { value: b.id, selected: b.id && b.id === r.branchId ? '' : undefined }, b.name + (many ? '（' + b.district + '）' : '')); }));
       var title = '第 ' + (i + 1) + ' 場' + (r.branch ? '　' + r.branch : '');
       var form = [h('label', { for: 'b' + i }, '分會'), sel,
         field('d' + i, '日期', 'date', r.date), field('t' + i, '時間', 'time', r.time), field('p' + i, '地點', 'text', r.place),

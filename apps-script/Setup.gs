@@ -5,6 +5,7 @@ function onOpen() {
     .addItem('2. 設定 LINE Channel ID', 'menuLine')
     .addItem('3. 匯入名單', 'menuImport')
     .addItem('4. 核准管理員', 'menuApproveAdmin')
+    .addItem('5. 列出沒有會長的分會', 'menuNoChair')
     .addSeparator()
     .addItem('載入假資料（測試用）', 'menuFakeData')
     .addToUi();
@@ -24,7 +25,25 @@ function menuLine() {
 
 function menuImport() {
   var r = withLock_(importRoster_);
-  SpreadsheetApp.getUi().alert('匯入完成：成功 ' + r.done + ' 筆，有問題 ' + r.bad + ' 筆。\n請看「名單匯入」分頁最後一欄。');
+  SpreadsheetApp.getUi().alert('匯入完成：成功 ' + r.done + ' 筆，有問題 ' + r.bad + ' 筆' + (r.waiting ? '，等候填寫會長 ' + r.waiting + ' 筆' : '') + '。\n請看「名單匯入」分頁最後一欄。');
+}
+
+function menuNoChair() {
+  var n = withLock_(listNoChair_);
+  SpreadsheetApp.getUi().alert(n ? '已在「名單匯入」最下面列出 ' + n + ' 個分會。\n請補上會長的姓名和手機，再點「3. 匯入名單」。' : '沒有需要新增的分會：每個分會都有會長，或已經列在「名單匯入」等候填寫。');
+}
+
+/** 把沒有會長的分會列到「名單匯入」，管理員只要補姓名和手機。 */
+function listNoChair_() {
+  fillBranchIds_();
+  var chairs = chairMap_(), listed = {};
+  function key(x) { return [x['區協會'], x['督導區'], x['分會']].map(normPlace_).join('|'); }
+  rows_('名單匯入').forEach(function (x) { if (x['身分'] === ROLE.CHAIR && x['匯入結果'].indexOf('完成') !== 0) listed[key(x)] = 1; });
+  var add = rows_('分會').filter(function (b) { return b['分會'] && !chairs[b['分會編號']] && !listed[key(b)]; });
+  insertMany_('名單匯入', add.map(function (b) {
+    return { '身分': ROLE.CHAIR, '區協會': b['區協會'], '督導區': b['督導區'], '別分院': b['別分院'], '分會': b['分會'], '匯入結果': WAITING };
+  }));
+  return add.length;
 }
 
 function menuFakeData() {
@@ -75,6 +94,7 @@ function setup_() {
     props.setProperty('TOKEN_SECRET', Utilities.getUuid() + Utilities.getUuid());
   }
   resetDb_();
+  fillBranchIds_();
   defaultStages_();
 }
 
@@ -91,7 +111,8 @@ function addColumns_(sheet, wanted) {
 
 /** 把「名單匯入」分頁轉成人員、身分、分會。已匯入的列會略過，可以重複執行。 */
 function importRoster_() {
-  var done = 0, bad = 0;
+  fillBranchIds_();
+  var done = 0, bad = 0, waiting = 0;
   var people = {}, roles = {}, branches = {};
   function personKey(name, phone, assoc, district) {
     return phone ? name + '|' + phone : name + '|' + assoc + '|' + district;
@@ -101,13 +122,14 @@ function importRoster_() {
     people[personKey(normName_(p['姓名']), normPhone_(p['手機']), p['區協會'], p['督導區'])] = p;
   });
   rows_('身分').forEach(function (r) { roles[roleKey(r['人員編號'], r)] = r; });
-  rows_('分會').forEach(function (b) { branches[[b['區協會'], b['督導區'], b['分會']].join('|')] = b; });
+  rows_('分會').forEach(function (b) { branches[[b['區協會'], b['督導區'], b['分會']].map(normPlace_).join('|')] = b; });
 
   var newPeople = [], newRoles = [], newBranches = [], results = [];
   var chairs = chairMap_(), named = {};   // named：這次匯入已指定會長的分會
   rows_('名單匯入').forEach(function (x) {
     if (x['匯入結果'].indexOf('完成') === 0) return;
     var name = normName_(x['姓名']), phone = normPhone_(x['手機']), role = x['身分'];
+    if (role === ROLE.CHAIR && x['分會'] && !name && !phone) { waiting++; results.push([x, WAITING]); return; }
     var err = [ROLE.SPEAKER, ROLE.CHAIR, ROLE.MASTER].indexOf(role) < 0 ? '身分須為宣講員、分會會長或輔導法師'
       : !name ? '缺少姓名'
       : !x['區協會'] ? '缺少區協會'
@@ -118,12 +140,14 @@ function importRoster_() {
 
     var branchId = '';
     if (role === ROLE.CHAIR) {
-      var bk = [x['區協會'], x['督導區'], x['分會']].join('|');
+      var bk = [x['區協會'], x['督導區'], x['分會']].map(normPlace_).join('|');
       if (!branches[bk]) {
         branches[bk] = { '分會編號': newId_('B'), '區協會': x['區協會'], '督導區': x['督導區'], '別分院': x['別分院'], '分會': x['分會'] };
         newBranches.push(branches[bk]);
       }
       branchId = branches[bk]['分會編號'];
+      x['區協會'] = branches[bk]['區協會'];   // 沿用分會分頁的寫法，「臺／台」不同也能對上
+      x['督導區'] = branches[bk]['督導區'];
     }
     // 每個分會一位會長；同一次匯入出現兩位不同的人，可能是填錯，不自動判斷。
     var now = chairs[branchId];
@@ -172,7 +196,7 @@ function importRoster_() {
   insertMany_('身分', newRoles);
   syncChairs_();
   writeResults_(results);
-  return { done: done, bad: bad };
+  return { done: done, bad: bad, waiting: waiting };
 }
 
 /** 一次寫回整欄結果，兩千多筆逐格寫會超過執行時間。 */

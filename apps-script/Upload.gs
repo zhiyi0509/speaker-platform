@@ -34,6 +34,8 @@ function normTime_(v) {
 function uploadRole_(req) { return requireRole_(requirePerson_(req.token), req.roleId, [ROLE.MASTER, ROLE.ADMIN]); }
 
 function uploadStart_(req) {
+  uploadRole_(req);
+  if (rows_('分會').some(function (b) { return b['分會'] && !b['分會編號']; })) withLock_(fillBranchIds_);
   var role = uploadRole_(req);
   return { branches: rows_('分會').filter(function (b) { return covers_(role, b); }).map(branchView_) };
 }
@@ -71,8 +73,8 @@ function checkRows_(role, rows, month) {
     function t(k) { return String(r[k] === undefined || r[k] === null ? '' : r[k]).trim().slice(0, 100); }
     var hits = mine.filter(function (b) {
       if (t('branchId')) return b['分會編號'] === t('branchId');
-      return normName_(b['分會']) === normName_(t('branch')) && (!t('district') || normName_(b['督導區']) === normName_(t('district'))) &&
-        (!t('assoc') || normName_(b['區協會']) === normName_(t('assoc')));
+      return normPlace_(b['分會']) === normPlace_(t('branch')) && (!t('district') || normPlace_(b['督導區']) === normPlace_(t('district'))) &&
+        (!t('assoc') || normPlace_(b['區協會']) === normPlace_(t('assoc')));
     });
     var b = hits.length === 1 ? hits[0] : null;
     var v = {
@@ -80,6 +82,7 @@ function checkRows_(role, rows, month) {
       date: normDate_(r.date, month), time: normTime_(r.time), place: t('place'), joint: t('joint'), errors: [], warn: '', dup: false
     };
     if (!b) v.errors.push(hits.length ? '有同名的分會，請選擇' : '您負責的名單裡沒有這個分會，請選擇');
+    else if (!v.branchId) v.errors.push('這個分會還沒有編號，請管理員在試算表點「1. 建立或更新分頁」');
     if (!v.date) v.errors.push('請填寫日期'); else if (v.date < today) v.errors.push('日期已經過了');
     if (!v.time) v.errors.push('請填寫時間');
     if (!v.place) v.errors.push('請填寫地點');
