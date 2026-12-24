@@ -37,7 +37,7 @@ https://monthly-dharma-claims-1117.zhiyi1.chatgpt.site/claim （ChatGPT Sites，
 - 登入方式三種並行：LINE、Google、Email 一次性驗證碼。
 
 ## 使用者已同意的設計（2026-12-24 定案，取代之前的版本）
-- 架構：前端放 GitHub Pages（`docs/`）；Apps Script（`apps-script/`）驗證身分後簽發登入憑證，每個請求都在後端檢查權限。
+- 架構：前端原始檔在 `docs/`，發布到公開儲存庫 `zhiyi0509/speaker-platform-web`（GitHub Pages，網址 https://zhiyi0509.github.io/speaker-platform-web/）；本儲存庫保持私人；Apps Script（`apps-script/`）驗證身分後簽發登入憑證，每個請求都在後端檢查權限。
 - 登入開發順序改為 LINE → Google → Email 驗證碼（Google 不允許在 LINE 內建瀏覽器登入；一般 Gmail 每天只能寄 100 位收件人）。
 - 只有名單上的人能登入。登入信箱不用與名單相同。
 - 第一次登入核對姓名＋手機：宣講員相符就直接進入；會長由該區輔導法師核准；輔導法師由管理員核准；管理員由試算表選單核准。
@@ -62,6 +62,7 @@ https://monthly-dharma-claims-1117.zhiyi1.chatgpt.site/claim （ChatGPT Sites，
 - 測試：`node --test tests/login.test.js`（以記憶體模擬試算表，執行真正的 .gs）。
 - 本機預覽：`node tests/dev-server.js`，開 http://localhost:8080/?u=U1 。
 - 改了 `apps-script/*.gs` 要執行 `node tests/build.js` 更新 `dist/Code.gs`（使用者貼到 Apps Script 的檔案）。
+- 改了 `docs/` 要把檔案複製到 speaker-platform-web 根目錄並推送到 main。該儲存庫是公開的，不可放交接檔、名單或密碼。
 - 使用者的設定步驟在 `設定說明.md`。
 
 ## 開發注意事項
