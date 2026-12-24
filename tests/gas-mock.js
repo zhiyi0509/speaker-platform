@@ -50,6 +50,7 @@ function create() {
       getUuid: () => crypto.randomUUID(),
       formatDate: (d, tz, f) => { const s = new Date(d.getTime() + 8 * 3600e3).toISOString(); return f === 'yyyy-MM-dd' ? s.slice(0, 10) : s.slice(0, 16).replace('T', ' '); },
       computeHmacSha256Signature: (t, k) => [...crypto.createHmac('sha256', k).update(t).digest()].map(b => b > 127 ? b - 256 : b),
+      Charset: { UTF_8: 'utf8' },
       DigestAlgorithm: { SHA_256: 'sha256' },
       computeDigest: (a, t) => [...crypto.createHash(a).update(t).digest()].map(b => b > 127 ? b - 256 : b),
       base64EncodeWebSafe: x => buf(x).toString('base64').replace(/\+/g, '-').replace(/\//g, '_'),
@@ -69,7 +70,7 @@ function create() {
   // 用真正的 RSA 金鑰簽出和 Google 相同格式的 ID token
   api.google = (sub, x = {}, key = api.keys[0], head = {}) => {
     const enc = o => Buffer.from(JSON.stringify(o)).toString('base64url');
-    const t = enc({ alg: 'RS256', kid: key.kid, ...head }) + '.' + enc({ iss: 'https://accounts.google.com', aud: 'g.apps.googleusercontent.com', sub, name: '測試', exp: Math.floor(Date.now() / 1000) + 3600, ...x });
+    const t = enc({ alg: 'RS256', kid: key.kid, ...head }) + '.' + enc({ iss: 'https://accounts.google.com', aud: 'g.apps.googleusercontent.com', sub, name: '測試', nonce: 'n1', exp: Math.floor(Date.now() / 1000) + 3600, ...x });
     return t + '.' + crypto.sign('sha256', Buffer.from(t), key.privateKey).toString('base64url');
   };
   api.code = () => /：(\d{6})/.exec(mails[mails.length - 1].body)[1];

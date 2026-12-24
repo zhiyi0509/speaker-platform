@@ -39,5 +39,13 @@ svg.garden{display:block;width:100%;height:auto;border-radius:16px;margin:12px 0
 .grid .ok{background:var(--gl);opacity:1}
 .grid .sel{outline:4px solid var(--ac);font-weight:700}
 @media(prefers-reduced-motion:no-preference){.bloom{animation:bloom 1.4s ease-out}@keyframes bloom{0%{transform:scale(0)}70%{transform:scale(2.4)}100%{transform:scale(1)}}}
-.google{display:flex;justify-content:center;min-height:44px;margin:16px 0;color-scheme:light}
-input.code{font-size:32px;letter-spacing:8px;text-align:center}
+.code{font-size:32px;letter-spacing:6px;text-align:center}
+input[readonly]{background:var(--gl)}
+button.line,button.way{position:relative}
+button.way{display:flex;align-items:center;gap:14px;min-height:76px;margin:16px 0;padding:12px 16px 12px 12px;border:1px solid #74777566;border-radius:18px;text-align:left;font-weight:700;box-shadow:0 1px 4px #0001}
+.way .icon{flex:none;width:52px;height:52px;border-radius:14px;background:#f4f1ec;color:#1f1f1f;display:grid;place-items:center}
+.way .icon svg{width:28px;height:28px}
+.way .say{flex:1}
+.way>svg{flex:none;width:26px;height:26px;opacity:.55}
+.last{position:absolute;top:-14px;right:18px;background:#9c0f0f;color:#fff;border-radius:99px;padding:1px 12px;font-size:18px;font-weight:700}
+.foot{border-top:2px solid var(--gl);margin-top:24px;padding-top:8px}

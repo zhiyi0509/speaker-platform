@@ -2,7 +2,7 @@ const test = require('node:test'), assert = require('node:assert/strict'), creat
 const ok = r => { assert.equal(r.ok, true, JSON.stringify(r)); return r.data; };
 const WANG = { role: '宣講員', name: '王示範', phone: '0900000021' };
 const line = u => ({ idToken: 'fake:' + u });
-const google = (a, sub) => ({ method: 'Google', credential: a.google(sub) });
+const google = (a, sub) => ({ method: 'Google', nonce: 'n1', credential: a.google(sub) });
 const cool = a => Object.keys(a.cache).filter(k => k.startsWith('cool_')).forEach(k => delete a.cache[k]);
 const mail = (a, email) => { cool(a); ok(a.raw({ action: 'sendCode', email })); return { method: 'Email', email, code: a.code() }; };
 const login = (a, who) => a.raw({ action: 'login', ...who });
@@ -12,7 +12,7 @@ test('Google、Email 都能第一次登入，之後直接進入', () => {
   const a = create();
   assert.equal(ok(reg(a, google(a, '1001'), WANG)).state, 'ok');
   const d = ok(login(a, google(a, '1001')));
-  assert.deepEqual([d.state, d.me.logins], ['ok', { LINE: false, Google: true, Email: '' }]);
+  assert.deepEqual([d.state, d.me.logins], ['ok', { LINE: false, Google: true, Email: '', Phone: '' }]);
   const b = create();
   assert.equal(ok(reg(b, mail(b, ' A@Example.com '), WANG)).state, 'ok');
   assert.equal(ok(login(b, mail(b, 'a@example.com'))).me.logins.Email, 'a@example.com');
@@ -27,9 +27,9 @@ test('偽造的 Google 憑證全部擋下', () => {
     別人的金鑰: a.google('1', {}, other), 沒看過的金鑰: a.google('1', {}, create.rsa('zz')),
     改內容: [h, b64({ ...body, sub: '2' }), s].join('.'), 不簽章: [b64({ alg: 'none' }), p, ''].join('.'), 換演算法: a.google('1', {}, a.keys[0], { alg: 'HS256' }),
     空簽章: [h, p, ''].join('.'), 零簽章: [h, p, Buffer.alloc(256).toString('base64url')].join('.'), 超大簽章: [h, p, Buffer.alloc(256, 255).toString('base64url')].join('.'),
-    別的網站: a.google('1', { aud: 'x.apps.googleusercontent.com' }), 別的發行者: a.google('1', { iss: 'https://evil.example' }), 過期: a.google('1', { exp: now - 1 }), 沒有編號: a.google(''), 空白: '', 亂碼: 'a.b.c'
+    別的網站: a.google('1', { aud: 'x.apps.googleusercontent.com' }), 別的發行者: a.google('1', { iss: 'https://evil.example' }), 過期: a.google('1', { exp: now - 1 }), 別次登入的憑證: a.google('1', { nonce: 'n2' }), 沒有編號: a.google(''), 空白: '', 亂碼: 'a.b.c'
   };
-  for (const [k, credential] of Object.entries(bad)) assert.equal(login(a, { method: 'Google', credential }).code, 'GOOGLE', k);
+  for (const [k, credential] of Object.entries(bad)) assert.equal(login(a, { method: 'Google', nonce: 'n1', credential }).code, 'GOOGLE', k);
   assert.equal(ok(login(a, google(a, '1'))).state, 'new');
   assert.ok(a.certFetches <= 2, '不能被用來大量下載金鑰');
   assert.equal(login(a, { method: 'Facebook' }).code, 'INPUT');
@@ -83,7 +83,7 @@ test('本人登入後加上其他方式，三種都進同一個帳號', () => {
   assert.equal(add(d.token, google(a, '2')).code, 'USED'); // 已設定過，不能自行更換
   assert.equal(add(d.token, { ...mail(a, 'w@example.com'), code: 'x' }).code, 'CODE');
   const me = ok(add(d.token, mail(a, 'w@example.com'))).me;
-  assert.deepEqual(me.logins, { LINE: true, Google: true, Email: 'w@example.com' });
+  assert.deepEqual(me.logins, { LINE: true, Google: true, Email: 'w@example.com', Phone: '' });
   assert.match(me.notices[0].text, /已加上「Email」登入/);
   for (const who of [line('U1'), google(a, '1'), mail(a, 'w@example.com')]) assert.equal(ok(login(a, who)).me.name, '王示範');
   assert.equal(ok(a.raw({ action: 'me', token: d.token })).me.name, '王示範'); // 原本的登入不受影響

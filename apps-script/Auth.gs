@@ -1,4 +1,4 @@
-/** 身分驗證：LINE、Google、Email 驗證碼，以及登入憑證的簽發與檢查。 */
+/** 身分驗證：LINE、Google、Email 驗證碼、平台帳號，以及登入憑證的簽發與檢查。 */
 function appError_(code, message) {
   var e = new Error(message);
   e.appCode = code;
@@ -36,12 +36,16 @@ function open_(token, kind) {
 function identity_(req) {
   var kind = req.method || 'LINE';
   if (kind === 'LINE') return { kind: kind, id: verifyLine_(req.idToken) };
-  if (kind === 'Google') return { kind: kind, id: verifyGoogle_(req.credential) };
+  if (kind === 'Google') return { kind: kind, id: verifyGoogle_(req.credential, req.nonce) };
   if (kind === 'Email') return { kind: kind, id: verifyCode_(req.email, req.code) };
+  if (kind === 'Phone') return verifyPassword_(req.phone, req.password);
   throw appError_('INPUT', '沒有這種登入方式。');
 }
-function tokenFor_(k, who, seconds) { return issue_({ k: k, t: who.kind, l: who.id }, seconds); }
-function whoFrom_(token, k) { var p = open_(token, k); return { kind: p.t || 'LINE', id: p.l }; }
+function tokenFor_(k, who, seconds) { return issue_({ k: k, t: who.kind, l: who.id, h: who.hash }, seconds); }
+function whoFrom_(token, k) { var p = open_(token, k); return { kind: p.t || 'LINE', id: p.l, hash: p.h }; }
+
+/** 網頁用來決定要顯示哪些登入方式。用戶端 ID 本來就是公開的。 */
+function options_() { return { google: prop_('GOOGLE_CLIENT_ID') || '', phone: true }; }
 
 /** 這個人（或這筆申請）用哪些方式登入。 */
 function idsOf_(row) {
@@ -81,7 +85,7 @@ function rsaOk_(text, sig, key) {
 }
 
 /** 驗證 Google ID token，回傳 Google 使用者編號（sub）。信箱可能更換，所以不用信箱辨認。 */
-function verifyGoogle_(credential) {
+function verifyGoogle_(credential, nonce) {
   var client = prop_('GOOGLE_CLIENT_ID');
   if (!client) throw appError_('SETUP', 'Google 登入尚未設定完成，請先用其他方式登入。');
   var bad = appError_('GOOGLE', 'Google 登入沒有完成，請再試一次。');
@@ -94,6 +98,7 @@ function verifyGoogle_(credential) {
     sig = unb64_(p[2]);
   } catch (e) { throw bad; }
   if (head.alg !== 'RS256' || d.aud !== client || ['https://accounts.google.com', 'accounts.google.com'].indexOf(d.iss) < 0 || !d.sub) throw bad;
+  if (!nonce || d.nonce !== String(nonce)) throw bad;   // 防止別處取得的憑證被拿來重複使用
   if (!(Number(d.exp) > Date.now() / 1000)) throw appError_('GOOGLE', 'Google 登入已過期，請再登入一次。');
   var key = googleKey_(head.kid);
   if (!key || !rsaOk_(p[0] + '.' + p[1], sig, key)) throw bad;

@@ -4,12 +4,18 @@ function login_(req) {
   var person = find_('人員', LOGIN_COL[who.kind], who.id);
   if (person) {
     if (person['啟用'] !== '是') throw appError_('DISABLED', '您的帳號目前停用，請聯絡管理員。');
+    if (who.temp) return { state: 'password', ticket: issue_({ k: 'pw', p: person['人員編號'], v: person['憑證版本'] }, TICKET_MINUTES * 60) };
     return { state: 'ok', token: sessionFor_(person), me: me_(person) };
   }
   var last = appsOf_(who).pop();
   if (last && last['狀態'] === PENDING) return pendingView_(who, last['申請身分']);
+  if (who.kind === 'Phone') {
+    who.hash = last && last['狀態'] === REJECTED ? last['密碼雜湊'] : '';
+    if (!who.hash) throw appError_('LOGIN', '請重新登入。');
+  }
   return {
     state: 'new',
+    phone: who.kind === 'Phone' ? who.id : '',
     rejected: !!last && last['狀態'] === REJECTED,
     ticket: tokenFor_('ticket', who, TICKET_MINUTES * 60),
     branches: rows_('分會').map(branchView_)
@@ -27,17 +33,18 @@ function pendingView_(who, role) {
 /** 已登入的本人，再加一種登入方式。 */
 function addLogin_(req) {
   requirePerson_(req.token);
-  var who = identity_(req), col = LOGIN_COL[who.kind];
+  var who = req.method === 'Phone' ? newAccount_(req) : identity_(req), col = LOGIN_COL[who.kind], label = LOGIN_NAME[who.kind];
   return withLock_(function () {
     var person = requirePerson_(req.token), owner = find_('人員', col, who.id);
-    if (owner && owner['人員編號'] !== person['人員編號']) throw appError_('USED', '這個 ' + who.kind + ' 帳號已經是另一位使用者的登入方式。');
+    if (owner && owner['人員編號'] !== person['人員編號']) throw appError_('USED', '這個 ' + label + ' 帳號已經是另一位使用者的登入方式。');
     if (!owner) {
-      if (person[col]) throw appError_('USED', '您已經設定過 ' + who.kind + ' 登入。要更換請聯絡管理員。');
-      var change = {};
+      if (person[col]) throw appError_('USED', '您已經設定過 ' + label + ' 登入。要更換請聯絡管理員。');
+      if (who.kind === 'Phone' && person['手機'] && normPhone_(person['手機']) !== who.id) throw appError_('INPUT', '請用名單上登記的手機號碼。號碼有更換的話，請聯絡管理員。');
+      var change = who.hash ? { '密碼雜湊': who.hash } : {};
       change[col] = who.id;
       update_('人員', person, change);
       appsOf_(who).forEach(function (a) { if (a['狀態'] === PENDING) update_('登入申請', a, { '狀態': '已取代' }); });
-      notify_([person['人員編號']], '您的帳號已加上「' + who.kind + '」登入。如果不是您本人操作，請立刻聯絡管理員。');
+      notify_([person['人員編號']], '您的帳號已加上「' + label + '」登入。如果不是您本人操作，請立刻聯絡管理員。');
     }
     return { me: me_(person) };
   });
@@ -77,7 +84,7 @@ function matchPerson_(name, phone, role) {
 function register_(req) {
   var who = whoFrom_(req.ticket, 'ticket');
   var name = normName_(req.name).slice(0, 40);
-  var phone = normPhone_(req.phone).slice(0, 15);
+  var phone = who.kind === 'Phone' ? who.id : normPhone_(req.phone).slice(0, 15);   // 平台帳號的手機就是帳號，不能另外填
   var role = req.role;
   if ([ROLE.SPEAKER, ROLE.CHAIR, ROLE.MASTER, ROLE.ADMIN].indexOf(role) < 0) throw appError_('INPUT', '請選擇身分。');
   if (!name) throw appError_('INPUT', '請填寫姓名。');
@@ -86,6 +93,7 @@ function register_(req) {
 
   return withLock_(function () {
     if (find_('人員', LOGIN_COL[who.kind], who.id)) throw appError_('LOGIN', '您已完成登入設定，請重新登入。');
+    if (who.kind === 'Phone') assertNewAccount_(who);
     var person = matchPerson_(name, phone, role);
 
     if (!req.help && role !== ROLE.ADMIN && !person) {
@@ -95,7 +103,7 @@ function register_(req) {
     if (person && bound_(person)) {
       checkFails_(who);
       addFail_(who);
-      notifyAdmins_('「' + name + '」的名單已經有人使用，又有人改用 ' + who.kind + ' 填相同的姓名手機。可能是本人換了登入方式，也可能是別人，請確認。');
+      notifyAdmins_('「' + name + '」的名單已經有人使用，又有人改用' + LOGIN_NAME[who.kind] + '填相同的姓名手機。可能是本人換了登入方式，也可能是別人，請確認。');
       return { state: 'taken', used: kindsOf_(person), via: who.kind };
     }
     if (role === ROLE.SPEAKER && person && !req.help) {
@@ -113,6 +121,7 @@ function register_(req) {
       '人員編號': person ? person['人員編號'] : '', '狀態': PENDING, '申請時間': now_()
     };
     row[LOGIN_COL[who.kind]] = who.id;
+    if (who.hash) row['密碼雜湊'] = who.hash;
     insert_('登入申請', row);
     return pendingView_(who, role);
   });
@@ -136,6 +145,7 @@ function applyArea_(req, role, person) {
 function bind_(person, who) {
   var change = { '綁定時間': now_(), '憑證版本': String(Number(person['憑證版本'] || 0) + 1) };
   change[LOGIN_COL[who.kind]] = who.id;
+  if (who.hash) change['密碼雜湊'] = who.hash;
   update_('人員', person, change);
 }
 
@@ -157,7 +167,8 @@ function me_(person) {
       v.asked = asked.indexOf(r['身分']) >= 0;
       return v;
     }),
-    logins: { LINE: !!person['LINE編號'], Google: !!person['Google編號'], Email: person['登入信箱'] },
+    logins: { LINE: !!person['LINE編號'], Google: !!person['Google編號'], Email: person['登入信箱'], Phone: person['帳號手機'] },
+    phone: normPhone_(person['手機']),
     email: person['Email'], unfilled: unfilled_(id),
     notices: noticesFor_(person)
   };
@@ -255,9 +266,10 @@ function decide_(req) {
 function approve_(app, person, role, actorId) {
   kindsOf_(app).forEach(function (k) {
     var owner = find_('人員', LOGIN_COL[k], app[LOGIN_COL[k]]);
-    if (owner && owner['人員編號'] !== person['人員編號']) throw appError_('DONE', '這個 ' + k + ' 帳號已綁定名單上的另一位。');
+    if (owner && owner['人員編號'] !== person['人員編號']) throw appError_('DONE', '這個 ' + LOGIN_NAME[k] + ' 帳號已綁定名單上的另一位。');
   });
-  if (!bound_(person)) kindsOf_(app).forEach(function (k) { bind_(person, { kind: k, id: app[LOGIN_COL[k]] }); });
+  if (!bound_(person)) kindsOf_(app).forEach(function (k) { bind_(person, { kind: k, id: app[LOGIN_COL[k]], hash: k === 'Phone' ? app['密碼雜湊'] : '' }); });
+  if (app['密碼雜湊']) update_('登入申請', app, { '密碼雜湊': '' });
   if (role['核准狀態'] !== APPROVED) {
     update_('身分', role, { '核准狀態': APPROVED, '核准人': actorId, '核准時間': now_() });
   }
@@ -269,14 +281,17 @@ function finish_(app, status, actorId) {
   update_('登入申請', app, { '狀態': status, '處理人': actorId, '處理時間': now_() });
 }
 
-/** 管理員查名單。 */
+/** 查名單。管理員看得到所有人；法師只看得到自己區的宣講員和會長，用來重設密碼。 */
 function searchPeople_(req) {
-  requireRole_(requirePerson_(req.token), req.roleId, [ROLE.ADMIN]);
+  var role = requireRole_(requirePerson_(req.token), req.roleId, [ROLE.MASTER, ROLE.ADMIN]), admin = role['身分'] === ROLE.ADMIN;
+  var near = {};
+  if (!admin) rows_('身分').forEach(function (r) { if ([ROLE.SPEAKER, ROLE.CHAIR].indexOf(r['身分']) >= 0 && r['核准狀態'] !== RETIRED && covers_(role, r)) near[r['人員編號']] = 1; });
   var q = normName_(req.search);
   if (!q) throw appError_('INPUT', '請輸入姓名。');
   return {
-    items: rows_('人員').filter(function (p) { return normName_(p['姓名']).indexOf(q) >= 0; }).slice(0, 20).map(function (p) {
+    items: rows_('人員').filter(function (p) { return (admin || near[p['人員編號']]) && normName_(p['姓名']).indexOf(q) >= 0; }).slice(0, 20).map(function (p) {
       return {
+        canReset: canReset_(role, p), canUnbind: admin && bound_(p),
         id: p['人員編號'], name: p['姓名'], phone: p['手機'], area: [p['區協會'], p['督導區']].filter(String).join('・'),
         roles: rows_('身分').filter(function (r) { return r['人員編號'] === p['人員編號']; }).map(function (r) { return r['身分'] + (r['核准狀態'] === RETIRED ? '（已卸任）' : ''); }),
         logins: kindsOf_(p), bound: bound_(p), active: p['啟用'] === '是'
@@ -294,7 +309,7 @@ function unbind_(req) {
     var p = find_('人員', '人員編號', req.personId);
     if (!p) throw appError_('INPUT', '找不到這個人。');
     if (p['人員編號'] === actor['人員編號']) throw appError_('INPUT', '不能解除自己的綁定。');
-    update_('人員', p, { 'LINE編號': '', 'Google編號': '', '登入信箱': '', '綁定時間': '', '憑證版本': String(Number(p['憑證版本'] || 1) + 1) });
+    update_('人員', p, { 'LINE編號': '', 'Google編號': '', '登入信箱': '', '帳號手機': '', '密碼雜湊': '', '綁定時間': '', '憑證版本': String(Number(p['憑證版本'] || 1) + 1) });
     rolesOf_(p['人員編號'], APPROVED).forEach(function (r) {
       if (r['身分'] !== ROLE.SPEAKER) update_('身分', r, { '核准狀態': PENDING, '核准人': '', '核准時間': '' });
     });

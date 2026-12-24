@@ -9,7 +9,10 @@ var WAITING = '待填會長姓名和手機';
 var RETIRED = '已卸任';   // 換會長後，原會長的會長身分
 
 /** 登入方式 → 欄位名稱。「人員」與「登入申請」用相同的欄位名稱。 */
-var LOGIN_COL = { LINE: 'LINE編號', Google: 'Google編號', Email: '登入信箱' };
+var LOGIN_COL = { LINE: 'LINE編號', Google: 'Google編號', Email: '登入信箱', Phone: '帳號手機' };
+var LOGIN_NAME = { LINE: 'LINE', Google: 'Google', Email: 'Email', Phone: '手機號碼和密碼' };
+var PASS_MIN = 8;             // 平台帳號的密碼最少幾個字
+var TEMP_HOURS = 24;          // 法師或管理員重設的臨時密碼，幾小時內有效
 
 var CODE_MINUTES = 10;        // Email 驗證碼的有效時間
 var CODE_TRIES = 5;           // 每組驗證碼最多試幾次
@@ -25,7 +28,7 @@ var LOCK_SECONDS = 3600;      // 填錯太多次後暫停多久
 
 /** 分頁名稱與欄位。程式依欄位名稱讀寫，所以欄位順序可以調整，但名稱不可更改。 */
 var TABLES = {
-  '人員': ['人員編號', '姓名', '手機', '職稱', 'Email', '區協會', '督導區', '啟用', 'LINE編號', '綁定時間', '憑證版本', 'Google編號', '登入信箱'],
+  '人員': ['人員編號', '姓名', '手機', '職稱', 'Email', '區協會', '督導區', '啟用', 'LINE編號', '綁定時間', '憑證版本', 'Google編號', '登入信箱', '帳號手機', '密碼雜湊'],
   '身分': ['身分編號', '人員編號', '身分', '區協會', '督導區', '分會編號', '核准狀態', '核准人', '核准時間'],
   '分會': ['分會編號', '區協會', '督導區', '別分院', '分會'],
   '場次': ['場次編號', '聯合場次編號', '分會編號', '日期', '時間', '地點', '會長姓名', '會長電話', '開放時間', '認領人編號', '認領時間', '更新時間', '狀態', '上傳人編號'],
@@ -36,7 +39,7 @@ var TABLES = {
   '通知': ['通知編號', '收件人編號', '內容', '時間', '場次編號'],
   '題庫': ['關卡', '情境', '選項', '建議答案', '回饋語'],
   '遊戲進度': ['人員編號', '種子數', '已種下數', '最後遊玩日'],
-  '登入申請': ['申請編號', 'LINE編號', '姓名', '手機', '申請身分', '區協會', '督導區', '分會編號', '人員編號', '狀態', '申請時間', '處理人', '處理時間', 'Google編號', '登入信箱'],
+  '登入申請': ['申請編號', 'LINE編號', '姓名', '手機', '申請身分', '區協會', '督導區', '分會編號', '人員編號', '狀態', '申請時間', '處理人', '處理時間', 'Google編號', '登入信箱', '帳號手機', '密碼雜湊'],
   '名單匯入': ['身分', '姓名', '手機', '職稱', 'Email', '區協會', '督導區', '別分院', '分會', '匯入結果']
 };
 
@@ -154,7 +157,7 @@ function normPhone_(s) {
   return d;
 }
 
-/** 身分驗證：LINE、Google、Email 驗證碼，以及登入憑證的簽發與檢查。 */
+/** 身分驗證：LINE、Google、Email 驗證碼、平台帳號，以及登入憑證的簽發與檢查。 */
 function appError_(code, message) {
   var e = new Error(message);
   e.appCode = code;
@@ -192,12 +195,16 @@ function open_(token, kind) {
 function identity_(req) {
   var kind = req.method || 'LINE';
   if (kind === 'LINE') return { kind: kind, id: verifyLine_(req.idToken) };
-  if (kind === 'Google') return { kind: kind, id: verifyGoogle_(req.credential) };
+  if (kind === 'Google') return { kind: kind, id: verifyGoogle_(req.credential, req.nonce) };
   if (kind === 'Email') return { kind: kind, id: verifyCode_(req.email, req.code) };
+  if (kind === 'Phone') return verifyPassword_(req.phone, req.password);
   throw appError_('INPUT', '沒有這種登入方式。');
 }
-function tokenFor_(k, who, seconds) { return issue_({ k: k, t: who.kind, l: who.id }, seconds); }
-function whoFrom_(token, k) { var p = open_(token, k); return { kind: p.t || 'LINE', id: p.l }; }
+function tokenFor_(k, who, seconds) { return issue_({ k: k, t: who.kind, l: who.id, h: who.hash }, seconds); }
+function whoFrom_(token, k) { var p = open_(token, k); return { kind: p.t || 'LINE', id: p.l, hash: p.h }; }
+
+/** 網頁用來決定要顯示哪些登入方式。用戶端 ID 本來就是公開的。 */
+function options_() { return { google: prop_('GOOGLE_CLIENT_ID') || '', phone: true }; }
 
 /** 這個人（或這筆申請）用哪些方式登入。 */
 function idsOf_(row) {
@@ -237,7 +244,7 @@ function rsaOk_(text, sig, key) {
 }
 
 /** 驗證 Google ID token，回傳 Google 使用者編號（sub）。信箱可能更換，所以不用信箱辨認。 */
-function verifyGoogle_(credential) {
+function verifyGoogle_(credential, nonce) {
   var client = prop_('GOOGLE_CLIENT_ID');
   if (!client) throw appError_('SETUP', 'Google 登入尚未設定完成，請先用其他方式登入。');
   var bad = appError_('GOOGLE', 'Google 登入沒有完成，請再試一次。');
@@ -250,6 +257,7 @@ function verifyGoogle_(credential) {
     sig = unb64_(p[2]);
   } catch (e) { throw bad; }
   if (head.alg !== 'RS256' || d.aud !== client || ['https://accounts.google.com', 'accounts.google.com'].indexOf(d.iss) < 0 || !d.sub) throw bad;
+  if (!nonce || d.nonce !== String(nonce)) throw bad;   // 防止別處取得的憑證被拿來重複使用
   if (!(Number(d.exp) > Date.now() / 1000)) throw appError_('GOOGLE', 'Google 登入已過期，請再登入一次。');
   var key = googleKey_(head.kid);
   if (!key || !rsaOk_(p[0] + '.' + p[1], sig, key)) throw bad;
@@ -360,18 +368,146 @@ function covers_(role, area) {
     (!role['督導區'] || role['督導區'] === area['督導區']);
 }
 
+/** 平台帳號：手機號碼＋密碼，給沒有 LINE、Google、Email 的人使用。 */
+
+/**
+ * 密碼不可還原。雜湊混入「指令碼屬性」裡的密鑰，所以只拿到試算表的人無法用猜的方式算出密碼。
+ * 換一份指令碼（密鑰不同）時，舊密碼會全部失效，要重新設定。
+ */
+function passHash_(password, salt) {
+  var secret = prop_('TOKEN_SECRET');
+  if (!secret) throw needSetup_('尚未設定 TOKEN_SECRET');
+  var x = 'pw|' + salt + '|' + String(password).normalize('NFKC');
+  for (var i = 0; i < 100; i++) x = 'pw|' + Utilities.base64EncodeWebSafe(Utilities.computeHmacSha256Signature(x, secret, Utilities.Charset.UTF_8));
+  return x.slice(3);
+}
+function newHash_(password) { var salt = Utilities.getUuid(); return 'v1$' + salt + '$' + passHash_(password, salt); }
+/** 臨時密碼：格式為 tmp$期限$salt$雜湊 */
+function tempHash_(password) { return newHash_(password).replace('v1', 'tmp$' + (Date.now() + TEMP_HOURS * 3600000)); }
+function passOk_(password, stored) {
+  var p = String(stored || 'v1$none$none').split('$');
+  var same = passHash_(password, p[p.length - 2]) === p[p.length - 1];   // 沒有帳號時也照算，回應時間才不會不同
+  return same && !!stored;
+}
+
+function accountPhone_(v) {
+  var phone = normPhone_(v);
+  if (phone.length < 9 || phone.length > 15) throw appError_('INPUT', '請填寫完整的手機號碼。');
+  return phone;
+}
+function checkNewPassword_(password, phone) {
+  var s = String(password || '').normalize('NFKC');
+  if (s.length < PASS_MIN || s.length > 100) throw appError_('INPUT', '密碼至少要 ' + PASS_MIN + ' 個字。');
+  if (/^(.)\1+$/.test(s) || s.replace(/\D/g, '') === phone || '01234567890123456789'.indexOf(s) >= 0 || '98765432109876543210'.indexOf(s) >= 0) {
+    throw appError_('INPUT', '這個密碼太容易猜到，請不要用手機號碼、連續數字或相同的字。');
+  }
+}
+
+/** 註冊或加上平台帳號時使用：確認手機沒有被別人註冊過。 */
+function newAccount_(req) {
+  var phone = accountPhone_(req.phone);
+  checkNewPassword_(req.password, phone);
+  assertNewAccount_({ kind: 'Phone', id: phone });
+  return { kind: 'Phone', id: phone, hash: newHash_(req.password) };
+}
+function assertNewAccount_(who) {
+  var used = find_('人員', LOGIN_COL.Phone, who.id) || appsOf_(who).some(function (a) { return a['狀態'] === PENDING && a['密碼雜湊'] !== who.hash; });
+  if (used) throw appError_('USED', '這個手機號碼已經註冊過，請直接登入。忘記密碼請聯絡該區輔導法師或管理員。');
+}
+
+/** 註冊的第一步。這時還沒有寫入任何資料，核對名單成功後才會建立帳號。 */
+function signup_(req) {
+  var who = newAccount_(req);
+  return { state: 'new', ticket: tokenFor_('ticket', who, TICKET_MINUTES * 60), branches: rows_('分會').map(branchView_), phone: who.id };
+}
+
+/** 先記一次再比對，同時送出很多次也不會超過次數。 */
+function verifyPassword_(rawPhone, password) {
+  var phone = accountPhone_(rawPhone), who = { kind: 'Phone', id: phone }, key = 'pw_' + phone, c = CacheService.getScriptCache();
+  withLock_(function () {
+    var n = Number(c.get(key) || 0);
+    if (n >= MAX_FAILS) throw appError_('LOCKED', '密碼錯誤太多次，請一小時後再試，或請該區輔導法師、管理員重設密碼。');
+    c.put(key, String(n + 1), LOCK_SECONDS);
+  });
+  var person = find_('人員', LOGIN_COL.Phone, phone), app = appsOf_(who).pop();
+  who.hash = person ? person['密碼雜湊'] : app && [PENDING, REJECTED].indexOf(app['狀態']) >= 0 ? app['密碼雜湊'] : '';
+  if (!passOk_(password, who.hash)) throw appError_('PASSWORD', '手機號碼或密碼不正確。連續錯 ' + MAX_FAILS + ' 次會暫停一小時。');
+  c.remove(key);
+  if (who.hash.indexOf('tmp$') === 0) {
+    if (Number(who.hash.split('$')[1]) < Date.now()) throw appError_('PASSWORD', '臨時密碼已過期，請再請法師或管理員重設一次。');
+    who.temp = true;
+  }
+  return who;
+}
+
+function changePassword_(person, password) {
+  checkNewPassword_(password, person[LOGIN_COL.Phone]);
+  if (passOk_(password, person['密碼雜湊'])) throw appError_('INPUT', '新密碼不能和原本的相同。');
+  // 憑證版本加一：其他手機或電腦上的登入都會失效。
+  update_('人員', person, { '密碼雜湊': newHash_(password), '憑證版本': String(Number(person['憑證版本'] || 1) + 1) });
+  return { state: 'ok', token: sessionFor_(person), me: me_(person) };
+}
+
+/** 設定新密碼：用臨時密碼登入後（ticket），或本人登入後輸入目前的密碼（old）。 */
+function setPassword_(req) {
+  if (req.ticket) {
+    var t = open_(req.ticket, 'pw');
+    return withLock_(function () {
+      var p = find_('人員', '人員編號', t.p);
+      if (!p || p['啟用'] !== '是' || p['憑證版本'] !== t.v || p['密碼雜湊'].indexOf('tmp$') !== 0) throw appError_('LOGIN', '請重新登入。');
+      return changePassword_(p, req.password);
+    });
+  }
+  var me = requirePerson_(req.token);
+  if (!me[LOGIN_COL.Phone]) throw appError_('INPUT', '您還沒有設定平台帳號。');
+  verifyPassword_(me[LOGIN_COL.Phone], req.old);
+  return withLock_(function () { return changePassword_(requirePerson_(req.token), req.password); });
+}
+
+/**
+ * 誰能重設：管理員可以重設所有人；法師只能重設自己區的宣講員和會長。
+ * 對方只要還有法師、管理員或其他區的身分，法師就不能重設，避免藉此進入權限更大的帳號。
+ */
+function canReset_(role, person) {
+  if (!person[LOGIN_COL.Phone] || person['啟用'] !== '是') return false;
+  if (role['身分'] === ROLE.ADMIN) return true;
+  var all = rows_('身分').filter(function (r) { return r['人員編號'] === person['人員編號'] && r['核准狀態'] !== RETIRED; });
+  return all.length > 0 && all.every(function (r) { return [ROLE.SPEAKER, ROLE.CHAIR].indexOf(r['身分']) >= 0 && covers_(role, r); });
+}
+
+function resetPassword_(req) {
+  requirePerson_(req.token);
+  return withLock_(function () {
+    var actor = requirePerson_(req.token), role = requireRole_(actor, req.roleId, [ROLE.MASTER, ROLE.ADMIN]);
+    var p = find_('人員', '人員編號', req.personId);
+    if (!p || !canReset_(role, p)) throw appError_('FORBIDDEN', '您不能重設這個人的密碼，請聯絡管理員。');
+    if (p['人員編號'] === actor['人員編號']) throw appError_('INPUT', '請到「登入方式」更改自己的密碼。');
+    var temp = ('0000000' + parseInt(Utilities.getUuid().replace(/-/g, '').slice(0, 12), 16) % 100000000).slice(-8);
+    update_('人員', p, { '密碼雜湊': tempHash_(temp) });
+    CacheService.getScriptCache().remove('pw_' + p[LOGIN_COL.Phone]);
+    notify_([p['人員編號']], actor['姓名'] + '（' + role['身分'] + '）已幫您重設平台密碼。如果不是您要求的，請立刻聯絡管理員。');
+    return { password: temp, hours: TEMP_HOURS };
+  });
+}
+
 /** 第一次登入的名單核對，以及法師、管理員的核准。 */
 function login_(req) {
   var who = req.wait ? whoFrom_(req.wait, 'wait') : identity_(req);
   var person = find_('人員', LOGIN_COL[who.kind], who.id);
   if (person) {
     if (person['啟用'] !== '是') throw appError_('DISABLED', '您的帳號目前停用，請聯絡管理員。');
+    if (who.temp) return { state: 'password', ticket: issue_({ k: 'pw', p: person['人員編號'], v: person['憑證版本'] }, TICKET_MINUTES * 60) };
     return { state: 'ok', token: sessionFor_(person), me: me_(person) };
   }
   var last = appsOf_(who).pop();
   if (last && last['狀態'] === PENDING) return pendingView_(who, last['申請身分']);
+  if (who.kind === 'Phone') {
+    who.hash = last && last['狀態'] === REJECTED ? last['密碼雜湊'] : '';
+    if (!who.hash) throw appError_('LOGIN', '請重新登入。');
+  }
   return {
     state: 'new',
+    phone: who.kind === 'Phone' ? who.id : '',
     rejected: !!last && last['狀態'] === REJECTED,
     ticket: tokenFor_('ticket', who, TICKET_MINUTES * 60),
     branches: rows_('分會').map(branchView_)
@@ -389,17 +525,18 @@ function pendingView_(who, role) {
 /** 已登入的本人，再加一種登入方式。 */
 function addLogin_(req) {
   requirePerson_(req.token);
-  var who = identity_(req), col = LOGIN_COL[who.kind];
+  var who = req.method === 'Phone' ? newAccount_(req) : identity_(req), col = LOGIN_COL[who.kind], label = LOGIN_NAME[who.kind];
   return withLock_(function () {
     var person = requirePerson_(req.token), owner = find_('人員', col, who.id);
-    if (owner && owner['人員編號'] !== person['人員編號']) throw appError_('USED', '這個 ' + who.kind + ' 帳號已經是另一位使用者的登入方式。');
+    if (owner && owner['人員編號'] !== person['人員編號']) throw appError_('USED', '這個 ' + label + ' 帳號已經是另一位使用者的登入方式。');
     if (!owner) {
-      if (person[col]) throw appError_('USED', '您已經設定過 ' + who.kind + ' 登入。要更換請聯絡管理員。');
-      var change = {};
+      if (person[col]) throw appError_('USED', '您已經設定過 ' + label + ' 登入。要更換請聯絡管理員。');
+      if (who.kind === 'Phone' && person['手機'] && normPhone_(person['手機']) !== who.id) throw appError_('INPUT', '請用名單上登記的手機號碼。號碼有更換的話，請聯絡管理員。');
+      var change = who.hash ? { '密碼雜湊': who.hash } : {};
       change[col] = who.id;
       update_('人員', person, change);
       appsOf_(who).forEach(function (a) { if (a['狀態'] === PENDING) update_('登入申請', a, { '狀態': '已取代' }); });
-      notify_([person['人員編號']], '您的帳號已加上「' + who.kind + '」登入。如果不是您本人操作，請立刻聯絡管理員。');
+      notify_([person['人員編號']], '您的帳號已加上「' + label + '」登入。如果不是您本人操作，請立刻聯絡管理員。');
     }
     return { me: me_(person) };
   });
@@ -439,7 +576,7 @@ function matchPerson_(name, phone, role) {
 function register_(req) {
   var who = whoFrom_(req.ticket, 'ticket');
   var name = normName_(req.name).slice(0, 40);
-  var phone = normPhone_(req.phone).slice(0, 15);
+  var phone = who.kind === 'Phone' ? who.id : normPhone_(req.phone).slice(0, 15);   // 平台帳號的手機就是帳號，不能另外填
   var role = req.role;
   if ([ROLE.SPEAKER, ROLE.CHAIR, ROLE.MASTER, ROLE.ADMIN].indexOf(role) < 0) throw appError_('INPUT', '請選擇身分。');
   if (!name) throw appError_('INPUT', '請填寫姓名。');
@@ -448,6 +585,7 @@ function register_(req) {
 
   return withLock_(function () {
     if (find_('人員', LOGIN_COL[who.kind], who.id)) throw appError_('LOGIN', '您已完成登入設定，請重新登入。');
+    if (who.kind === 'Phone') assertNewAccount_(who);
     var person = matchPerson_(name, phone, role);
 
     if (!req.help && role !== ROLE.ADMIN && !person) {
@@ -457,7 +595,7 @@ function register_(req) {
     if (person && bound_(person)) {
       checkFails_(who);
       addFail_(who);
-      notifyAdmins_('「' + name + '」的名單已經有人使用，又有人改用 ' + who.kind + ' 填相同的姓名手機。可能是本人換了登入方式，也可能是別人，請確認。');
+      notifyAdmins_('「' + name + '」的名單已經有人使用，又有人改用' + LOGIN_NAME[who.kind] + '填相同的姓名手機。可能是本人換了登入方式，也可能是別人，請確認。');
       return { state: 'taken', used: kindsOf_(person), via: who.kind };
     }
     if (role === ROLE.SPEAKER && person && !req.help) {
@@ -475,6 +613,7 @@ function register_(req) {
       '人員編號': person ? person['人員編號'] : '', '狀態': PENDING, '申請時間': now_()
     };
     row[LOGIN_COL[who.kind]] = who.id;
+    if (who.hash) row['密碼雜湊'] = who.hash;
     insert_('登入申請', row);
     return pendingView_(who, role);
   });
@@ -498,6 +637,7 @@ function applyArea_(req, role, person) {
 function bind_(person, who) {
   var change = { '綁定時間': now_(), '憑證版本': String(Number(person['憑證版本'] || 0) + 1) };
   change[LOGIN_COL[who.kind]] = who.id;
+  if (who.hash) change['密碼雜湊'] = who.hash;
   update_('人員', person, change);
 }
 
@@ -519,7 +659,8 @@ function me_(person) {
       v.asked = asked.indexOf(r['身分']) >= 0;
       return v;
     }),
-    logins: { LINE: !!person['LINE編號'], Google: !!person['Google編號'], Email: person['登入信箱'] },
+    logins: { LINE: !!person['LINE編號'], Google: !!person['Google編號'], Email: person['登入信箱'], Phone: person['帳號手機'] },
+    phone: normPhone_(person['手機']),
     email: person['Email'], unfilled: unfilled_(id),
     notices: noticesFor_(person)
   };
@@ -617,9 +758,10 @@ function decide_(req) {
 function approve_(app, person, role, actorId) {
   kindsOf_(app).forEach(function (k) {
     var owner = find_('人員', LOGIN_COL[k], app[LOGIN_COL[k]]);
-    if (owner && owner['人員編號'] !== person['人員編號']) throw appError_('DONE', '這個 ' + k + ' 帳號已綁定名單上的另一位。');
+    if (owner && owner['人員編號'] !== person['人員編號']) throw appError_('DONE', '這個 ' + LOGIN_NAME[k] + ' 帳號已綁定名單上的另一位。');
   });
-  if (!bound_(person)) kindsOf_(app).forEach(function (k) { bind_(person, { kind: k, id: app[LOGIN_COL[k]] }); });
+  if (!bound_(person)) kindsOf_(app).forEach(function (k) { bind_(person, { kind: k, id: app[LOGIN_COL[k]], hash: k === 'Phone' ? app['密碼雜湊'] : '' }); });
+  if (app['密碼雜湊']) update_('登入申請', app, { '密碼雜湊': '' });
   if (role['核准狀態'] !== APPROVED) {
     update_('身分', role, { '核准狀態': APPROVED, '核准人': actorId, '核准時間': now_() });
   }
@@ -631,14 +773,17 @@ function finish_(app, status, actorId) {
   update_('登入申請', app, { '狀態': status, '處理人': actorId, '處理時間': now_() });
 }
 
-/** 管理員查名單。 */
+/** 查名單。管理員看得到所有人；法師只看得到自己區的宣講員和會長，用來重設密碼。 */
 function searchPeople_(req) {
-  requireRole_(requirePerson_(req.token), req.roleId, [ROLE.ADMIN]);
+  var role = requireRole_(requirePerson_(req.token), req.roleId, [ROLE.MASTER, ROLE.ADMIN]), admin = role['身分'] === ROLE.ADMIN;
+  var near = {};
+  if (!admin) rows_('身分').forEach(function (r) { if ([ROLE.SPEAKER, ROLE.CHAIR].indexOf(r['身分']) >= 0 && r['核准狀態'] !== RETIRED && covers_(role, r)) near[r['人員編號']] = 1; });
   var q = normName_(req.search);
   if (!q) throw appError_('INPUT', '請輸入姓名。');
   return {
-    items: rows_('人員').filter(function (p) { return normName_(p['姓名']).indexOf(q) >= 0; }).slice(0, 20).map(function (p) {
+    items: rows_('人員').filter(function (p) { return (admin || near[p['人員編號']]) && normName_(p['姓名']).indexOf(q) >= 0; }).slice(0, 20).map(function (p) {
       return {
+        canReset: canReset_(role, p), canUnbind: admin && bound_(p),
         id: p['人員編號'], name: p['姓名'], phone: p['手機'], area: [p['區協會'], p['督導區']].filter(String).join('・'),
         roles: rows_('身分').filter(function (r) { return r['人員編號'] === p['人員編號']; }).map(function (r) { return r['身分'] + (r['核准狀態'] === RETIRED ? '（已卸任）' : ''); }),
         logins: kindsOf_(p), bound: bound_(p), active: p['啟用'] === '是'
@@ -656,7 +801,7 @@ function unbind_(req) {
     var p = find_('人員', '人員編號', req.personId);
     if (!p) throw appError_('INPUT', '找不到這個人。');
     if (p['人員編號'] === actor['人員編號']) throw appError_('INPUT', '不能解除自己的綁定。');
-    update_('人員', p, { 'LINE編號': '', 'Google編號': '', '登入信箱': '', '綁定時間': '', '憑證版本': String(Number(p['憑證版本'] || 1) + 1) });
+    update_('人員', p, { 'LINE編號': '', 'Google編號': '', '登入信箱': '', '帳號手機': '', '密碼雜湊': '', '綁定時間': '', '憑證版本': String(Number(p['憑證版本'] || 1) + 1) });
     rolesOf_(p['人員編號'], APPROVED).forEach(function (r) {
       if (r['身分'] !== ROLE.SPEAKER) update_('身分', r, { '核准狀態': PENDING, '核准人': '', '核准時間': '' });
     });
@@ -1399,7 +1544,7 @@ function doPost(e) {
     resetDb_();
     var req = JSON.parse((e && e.postData && e.postData.contents) || '{}');
     var routes = {
-      login: login_, sendCode: sendCode_, addLogin: addLogin_, register: register_, askRole: askRole_,
+      login: login_, sendCode: sendCode_, options: options_, signup: signup_, setPassword: setPassword_, resetPassword: resetPassword_, addLogin: addLogin_, register: register_, askRole: askRole_,
       me: function (r) { return { me: me_(requirePerson_(r.token)) }; },
       sessions: listSessions_, applications: listApplications_, decide: decide_,
       searchPeople: searchPeople_, unbind: unbind_, saveEmail: saveEmail_,

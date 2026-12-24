@@ -3,7 +3,7 @@
   var C = window.APP_CONFIG || {};
   // index.html 以 ?v= 載入程式，換版時手機才不會沿用舊檔案
   var VERSION = (/v=([\w.-]+)/.exec((document.currentScript || {}).src || '') || [])[1] || '測試';
-  var KEY = 'speaker_token', ROLE_KEY = 'speaker_role', WAIT = 'speaker_wait', LINK = 'speaker_link';
+  var KEY = 'speaker_token', ROLE_KEY = 'speaker_role', WAIT = 'speaker_wait', LINK = 'speaker_link', LAST = 'speaker_last';
   var app = document.getElementById('app'), busy = document.getElementById('busy');
   var me = null, role = null, reg = null;
 
@@ -21,6 +21,7 @@
     return el;
   }
   function show() {
+    atWelcome = false;
     app.textContent = '';
     [].slice.call(arguments).forEach(function add(c) { if (Array.isArray(c)) c.forEach(add); else if (c) app.appendChild(c); });
     window.scrollTo(0, 0);
@@ -62,32 +63,151 @@
     box.scrollIntoView({ block: 'center' });
   }
 
+  // ── 登入畫面 ──
+  var KIND = { LINE: 'LINE', Google: 'Google', Email: 'Email', Phone: '手機號碼和密碼' };
+  function kinds(list, sep) { return (list || ['LINE']).map(function (k) { return KIND[k] || k; }).join(sep || '、'); }
+
+  // 後端目前提供哪些登入方式。先用上次記住的，再到背景更新，畫面才不用等。
+  var OPT = null, optWait = null, atWelcome = false, welcomeMsg = '';
+  try { OPT = JSON.parse(load('speaker_opt') || 'null'); } catch (e) { /* 重新取得 */ }
+  function options() {
+    if (!optWait) {
+      optWait = Promise.race([
+        fetch(C.API_URL, { method: 'POST', headers: { 'Content-Type': 'text/plain;charset=utf-8' }, body: '{"action":"options"}' }).then(function (r) { return r.json(); }),
+        new Promise(function (ok, no) { setTimeout(no, 8000); })
+      ]).then(function (r) {
+        var now = r.ok ? r.data : { google: '', phone: false }, changed = JSON.stringify(now) !== JSON.stringify(OPT);
+        OPT = now; save('speaker_opt', JSON.stringify(now));
+        return changed;
+      }).catch(function () { optWait = null; OPT = OPT || { google: '', phone: false }; return false; });
+    }
+    return optWait;
+  }
+
+  function svg(size, shapes) {
+    function make(tag, a) { var e = document.createElementNS('http://www.w3.org/2000/svg', tag); Object.keys(a).forEach(function (k) { e.setAttribute(k, a[k]); }); return e; }
+    var el = make('svg', { viewBox: '0 0 ' + size + ' ' + size, 'aria-hidden': 'true', fill: 'none', stroke: 'currentColor', 'stroke-width': 1.8, 'stroke-linecap': 'round', 'stroke-linejoin': 'round' });
+    shapes.forEach(function (d) { el.appendChild(make('path', typeof d === 'string' ? { d: d } : { d: d[1], fill: d[0], stroke: 'none' })); });
+    return el;
+  }
+  var ICON = {
+    // Google 規定標誌要用標準顏色，不能改色
+    Google: [48, [['#EA4335', 'M24 9.5c3.54 0 6.71 1.22 9.21 3.6l6.85-6.85C35.9 2.38 30.47 0 24 0 14.62 0 6.51 5.38 2.56 13.22l7.98 6.19C12.43 13.72 17.74 9.5 24 9.5z'], ['#4285F4', 'M46.98 24.55c0-1.57-.15-3.09-.38-4.55H24v9.02h12.94c-.58 2.96-2.26 5.48-4.78 7.18l7.73 6c4.51-4.18 7.09-10.36 7.09-17.65z'], ['#FBBC05', 'M10.53 28.59c-.48-1.45-.76-2.99-.76-4.59s.27-3.14.76-4.59l-7.98-6.19C.92 16.46 0 20.12 0 24c0 3.88.92 7.54 2.56 10.78l7.97-6.19z'], ['#34A853', 'M24 48c6.48 0 11.93-2.13 15.89-5.81l-7.73-6c-2.15 1.45-4.92 2.3-8.16 2.3-6.26 0-11.57-4.22-13.47-9.91l-7.98 6.19C6.51 42.62 14.62 48 24 48z']]],
+    Email: [24, ['M4 5.5h16a1.5 1.5 0 0 1 1.5 1.5v10a1.5 1.5 0 0 1-1.5 1.5H4A1.5 1.5 0 0 1 2.5 17V7A1.5 1.5 0 0 1 4 5.5z', 'M3 7l9 6 9-6']],
+    Phone: [24, ['M8 2.5h8A1.5 1.5 0 0 1 17.5 4v16a1.5 1.5 0 0 1-1.5 1.5H8A1.5 1.5 0 0 1 6.5 20V4A1.5 1.5 0 0 1 8 2.5z', 'M11 18.5h2']],
+    go: [24, ['M5 12h14', 'M13 6l6 6-6 6']]
+  };
+  function lastUsed(kind) { return load(LAST) === kind ? h('span', { class: 'last' }, '上次使用') : null; }
+  function method(kind, text, fn) {
+    return h('button', { type: 'button', class: 'way', onclick: fn }, h('span', { class: 'icon' }, svg.apply(null, ICON[kind])), h('span', { class: 'say' }, text), svg.apply(null, ICON.go), lastUsed(kind));
+  }
+
   function welcome(msg) {
     me = role = null;
-    show(h('h1', {}, '宣講認領平台'), msg ? h('p', { class: 'err', role: 'alert' }, msg) : null,
-      h('p', {}, C.GOOGLE_CLIENT_ID || C.EMAIL_LOGIN ? '請選一種方式登入，之後都用同一種就可以。' : '請用您的 LINE 帳號登入。'),
-      h('p', {}, '第一次登入要填姓名和手機號碼，與名單核對。'),
-      btn('用 LINE 登入', function () { if (window.liff.isLoggedIn()) run(lineLogin); else lineOpen(); }, 'line'),
-      googleButton(function (d) { return api('login', d).then(entered); }),
-      C.EMAIL_LOGIN ? btn('✉️ 用 Email 登入', function () { emailForCode('login', entered, function () { welcome(); }); }) : null);
-  }
-  function lineOpen() { window.liff.login({ redirectUri: location.origin + location.pathname }); }
-  function lineLogin() { return api('login', { idToken: window.liff.getIDToken() }).then(entered); }
-
-  // Google 不允許在 LINE、Facebook 等 App 的內建瀏覽器裡登入
-  function inApp() { return window.liff.isInClient() || /\bLine\/|FBAN|FBAV|Instagram|; wv\)/i.test(navigator.userAgent); }
-  function googleButton(done) {
-    if (!C.GOOGLE_CLIENT_ID) return null;
-    if (inApp()) return h('p', { class: 'note' }, '想用 Google 登入，請改用手機的 Chrome 或 Safari 開啟這個網頁。');
-    var box = h('div', { class: 'google' });
-    function draw() {
-      var g = window.google.accounts.id;
-      g.initialize({ client_id: C.GOOGLE_CLIENT_ID, callback: function (r) { run(function () { return done({ method: 'Google', credential: r.credential }); }); } });
-      g.renderButton(box, { type: 'standard', theme: 'outline', size: 'large', text: 'signin_with', width: '320', locale: 'zh_TW' });
+    welcomeMsg = msg;
+    if (!OPT) {
+      show(h('h1', {}, '宣講認領平台'), h('p', {}, '載入中，請稍候…'));
+      atWelcome = true;
+      return options().then(function () { if (atWelcome) welcome(msg); });
     }
-    if (window.google && window.google.accounts) draw();
-    else script('https://accounts.google.com/gsi/client?hl=zh-TW').then(draw).catch(function () { box.textContent = 'Google 登入暫時無法使用，請改用其他方式。'; });
-    return box;
+    show(h('h1', {}, '宣講認領平台'), msg ? h('p', { class: 'err', role: 'alert' }, msg) : null,
+      h('p', {}, '選擇一種方式登入'),
+      h('button', { type: 'button', class: 'line', onclick: function () { save(LAST, 'LINE'); if (window.liff.isLoggedIn()) run(lineLogin); else lineOpen(); } }, '用 LINE 登入', lastUsed('LINE')),
+      OPT.google ? method('Google', '使用 Google 帳號登入', function () { googleOpen(false); }) : null,
+      C.EMAIL_LOGIN ? method('Email', '用 Email 驗證碼登入', function () { emailForCode('login', entered, function () { welcome(); }); }) : null,
+      OPT.phone ? method('Phone', '用手機號碼和密碼登入', phoneLogin) : null,
+      OPT.phone ? h('div', { class: 'foot' }, h('p', {}, '沒有 Email 嗎？'), btn('註冊平台帳號', signup)) : null,
+      h('p', { class: 'note' }, '第一次登入會用姓名和手機號碼與名單核對。'));
+    atWelcome = true;
+  }
+  function lineOpen() { window.liff.login({ redirectUri: home0() }); }
+  function lineLogin() { return api('login', { idToken: window.liff.getIDToken() }).then(entered); }
+  function home0() { return location.origin + location.pathname.replace(/index\.html$/, ''); }
+
+  // ── Google 登入：前往 Google 的登入頁，完成後帶著憑證回到這裡 ──
+  // Google 不支援在 LINE、Facebook 等 App 的內建瀏覽器裡登入
+  function inApp() { return window.liff.isInClient() || /\bLine\/|FBAN|FBAV|Instagram|; wv\)/i.test(navigator.userAgent); }
+  function rand() { return [].map.call(crypto.getRandomValues(new Uint8Array(16)), function (b) { return ('0' + b.toString(16)).slice(-2); }).join(''); }
+  function googleOpen(link) {
+    if (inApp()) {
+      return show(h('h1', {}, 'Google 登入'), h('p', {}, 'Google 不支援在 LINE 這類 App 裡面登入。請用手機的 Chrome 或 Safari 開啟這個網頁，再選 Google 登入。'),
+        window.liff.isInClient() ? btn('用瀏覽器開啟', function () { window.liff.openWindow({ url: home0(), external: true }); }, 'p') : null,
+        btn('返回', function () { if (link) loginMethods(); else welcome(); }));
+    }
+    var g = { nonce: rand(), state: rand(), link: link };
+    try { sessionStorage.setItem('google', JSON.stringify(g)); } catch (e) { return fail({ message: '這個瀏覽器不能使用 Google 登入，請改用其他方式。' }); }
+    location.href = 'https://accounts.google.com/o/oauth2/v2/auth?' + new URLSearchParams({
+      client_id: OPT.google, redirect_uri: home0(), response_type: 'id_token', scope: 'openid profile', nonce: g.nonce, state: g.state, prompt: 'select_account', hl: 'zh-TW'
+    });
+  }
+  // 從 Google 回來時，憑證在網址 # 後面。取出後立刻從網址移除，也避免和 LINE 的參數混淆。
+  function googleBack() {
+    var q = new URLSearchParams(location.hash.slice(1)), saved = null;
+    if (!q.get('state') || !(q.get('id_token') || q.get('error'))) return null;
+    try { saved = JSON.parse(sessionStorage.getItem('google')); sessionStorage.removeItem('google'); } catch (e) { /* 當作沒有完成 */ }
+    history.replaceState(null, '', location.pathname + location.search);
+    if (!saved || saved.state !== q.get('state') || !q.get('id_token')) return { failed: true, link: !!(saved && saved.link) };
+    return { link: saved.link, data: { method: 'Google', credential: q.get('id_token'), nonce: saved.nonce } };
+  }
+
+  // ── 平台帳號：手機號碼＋密碼 ──
+  function password(id, label, auto) {
+    var input = h('input', { id: id, type: 'password', autocomplete: auto, maxlength: 100, required: true });
+    return [h('label', { for: id }, label), input];
+  }
+  function reveal() {
+    return h('label', { class: 'pick' }, h('input', { type: 'checkbox', onchange: function () {
+      var on = this.checked;
+      [].forEach.call(document.querySelectorAll('input[autocomplete$="password"]'), function (e) { e.type = on ? 'text' : 'password'; });
+    } }), h('span', {}, '顯示密碼'));
+  }
+  function phoneInput(v) { return [h('label', { for: 'phone' }, '手機號碼'), h('input', { id: 'phone', type: 'tel', inputmode: 'tel', autocomplete: 'username', maxlength: 20, required: true, value: v || '', placeholder: '例如 0912-345-678' })]; }
+  function twoPasswords() { return [password('pw', '設定密碼（至少 8 個字）', 'new-password'), password('pw2', '再輸入一次密碼', 'new-password'), reveal()]; }
+  function samePasswords() {
+    if (val('pw') === val('pw2')) return true;
+    fail({ message: '兩次輸入的密碼不一樣，請再檢查一次。' });
+    return false;
+  }
+  function phoneLogin() {
+    show(h('h1', {}, '手機號碼登入'),
+      h('form', { onsubmit: function (e) {
+        e.preventDefault();
+        run(function () { return api('login', { method: 'Phone', phone: val('phone'), password: val('pw') }).then(function (d) { save(LAST, 'Phone'); return entered(d); }); });
+      } }, phoneInput(), password('pw', '密碼', 'current-password'), reveal(), h('button', { class: 'p' }, '登入')),
+      btn('還沒有帳號，我要註冊', signup), btn('忘記密碼', forgot), btn('返回', function () { welcome(); }));
+  }
+  function forgot() {
+    show(h('h1', {}, '忘記密碼'), h('p', {}, '請打電話給您那一區的輔導法師，或聯絡管理員，請他們重設密碼。'),
+      h('p', {}, '他們會給您一組 8 位數的臨時密碼。用臨時密碼登入後，就可以設定新密碼。'), btn('返回登入', phoneLogin, 'p'));
+  }
+  function signup() {
+    show(h('h1', {}, '註冊平台帳號'), h('p', {}, '請用名單上登記的手機號碼註冊，之後用手機號碼和密碼登入。'),
+      h('form', { onsubmit: function (e) {
+        e.preventDefault();
+        if (!samePasswords()) return;
+        run(function () { return api('signup', { phone: val('phone'), password: val('pw') }).then(function (d) { save(LAST, 'Phone'); return entered(d); }); });
+      } }, phoneInput(), twoPasswords(), h('p', { class: 'note' }, '請不要用手機號碼、生日或連續數字當密碼。'), h('button', { class: 'p' }, '下一步')),
+      btn('已經有帳號，我要登入', phoneLogin), btn('返回', function () { welcome(); }));
+  }
+  function newPassword(ticket) {
+    show(h('h1', {}, '設定新密碼'), h('p', {}, '臨時密碼正確。請設定您自己的新密碼，設定好就會直接登入。'),
+      h('form', { onsubmit: function (e) {
+        e.preventDefault();
+        if (samePasswords()) run(function () { return api('setPassword', { ticket: ticket, password: val('pw') }).then(entered); });
+      } }, twoPasswords(), h('button', { class: 'p' }, '儲存並登入')));
+  }
+  function addPhone(done) {
+    show(top(true), h('h1', {}, '加上手機號碼登入'), h('div', { class: 'info' }, '帳號（名單上的手機）：' + (fmt(me.phone) || '名單上沒有手機，請聯絡管理員')),
+      me.phone ? h('form', { onsubmit: function (e) {
+        e.preventDefault();
+        if (samePasswords()) run(function () { return api('addLogin', { method: 'Phone', phone: me.phone, password: val('pw') }).then(done); });
+      } }, twoPasswords(), h('button', { class: 'p' }, '儲存')) : null, btn('返回', function () { loginMethods(); }));
+  }
+  function changePassword() {
+    show(top(true), h('h1', {}, '更改密碼'), h('form', { onsubmit: function (e) {
+      e.preventDefault();
+      if (samePasswords()) run(function () { return api('setPassword', { old: val('old'), password: val('pw') }).then(function (d) { save(KEY, d.token); setMe(d.me); loginMethods('密碼已更改，其他裝置要重新登入。'); }); });
+    } }, password('old', '目前的密碼', 'current-password'), twoPasswords(), h('button', { class: 'p' }, '儲存')), btn('返回', function () { loginMethods(); }));
   }
 
   // Email 驗證碼：action 是 login（登入）或 addLogin（加上登入方式）
@@ -104,7 +224,7 @@
     show(h('h1', {}, '輸入驗證碼'), h('div', { class: 'info text' }, '驗證碼已寄到：' + email), h('p', {}, '10 分鐘內有效。沒收到的話，請看看垃圾郵件匣。'),
       h('form', { onsubmit: function (e) {
         e.preventDefault();
-        run(function () { return api(action, { method: 'Email', email: email, code: val('code') }).then(done); });
+        run(function () { return api(action, { method: 'Email', email: email, code: val('code') }).then(function (d) { if (action === 'login') save(LAST, 'Email'); return done(d); }); });
       } }, h('label', { for: 'code' }, '6 位數驗證碼'), h('input', { id: 'code', class: 'code', inputmode: 'numeric', autocomplete: 'one-time-code', maxlength: 6, required: true }), h('button', { class: 'p' }, '確認')),
       btn('沒收到，重新寄送', function () { emailForCode(action, done, back, email); }), btn('返回', back));
     document.getElementById('code').focus();
@@ -114,7 +234,8 @@
     save(WAIT, d.state === 'pending' ? d.wait || '' : '');
     if (d.state === 'ok') { save(KEY, d.token); setMe(d.me); return home(); }
     if (d.state === 'pending') return waiting(d.role);
-    reg = { ticket: d.ticket, branches: d.branches };
+    if (d.state === 'password') return newPassword(d.ticket);
+    reg = { ticket: d.ticket, branches: d.branches, phone: d.phone, fixed: !!d.phone };
     return chooseRole(d.rejected);
   }
   function setMe(m) {
@@ -186,7 +307,8 @@
       h('p', {}, help ? '請填寫資料，該區輔導法師會確認是不是您本人。' : '請填寫和名單相同的姓名與手機號碼。'),
       h('form', { onsubmit: submit },
         h('label', { for: 'name' }, '姓名'), h('input', { id: 'name', autocomplete: 'name', maxlength: 40, required: true, value: reg.name || '' }),
-        h('label', { for: 'phone' }, '手機號碼'), h('input', { id: 'phone', type: 'tel', inputmode: 'tel', autocomplete: 'tel', maxlength: 20, required: true, value: reg.phone || '', placeholder: '例如 0912-345-678' }),
+        h('label', { for: 'phone' }, '手機號碼'), h('input', { id: 'phone', type: 'tel', inputmode: 'tel', autocomplete: 'tel', maxlength: 20, required: true, value: reg.phone || '', readonly: reg.fixed ? '' : undefined, placeholder: '例如 0912-345-678' }),
+        reg.fixed ? h('p', { class: 'note' }, '這是您註冊的帳號，不能更改。') : null,
         area,
         h('button', { class: 'p' }, r === '宣講員' && !help ? '登入' : '送出申請')),
       btn('重新選擇身分', chooseRole));
@@ -201,10 +323,10 @@
       btn(r === '輔導法師' ? '請管理員協助確認' : '請法師協助確認', function () { form(r, true); }));
   }
   function taken(d) {
-    var used = (d.used || ['LINE']).join(' 或 '), via = d.via || 'LINE', other = (d.used || []).indexOf(via) < 0 && d.used;
+    var used = kinds(d.used, ' 或 '), via = KIND[d.via] || 'LINE', other = (d.used || []).indexOf(d.via) < 0 && d.used;
     show(h('h1', {}, '這份資料已有人使用'),
-      h('p', {}, other ? '名單上的這個人先前用 ' + used + ' 登入過。' : '名單上的這個人已經用另一個 ' + via + ' 帳號登入過。'),
-      other ? h('p', {}, '如果是您本人，請改用 ' + used + ' 登入，再到首頁的「登入方式」加上 ' + via + '。') : null,
+      h('p', {}, other ? '名單上的這個人先前用「' + used + '」登入過。' : '名單上的這個人已經用另一個「' + via + '」帳號登入過。'),
+      other ? h('p', {}, '如果是您本人，請改用「' + used + '」登入，再到首頁的「登入方式」加上「' + via + '」。') : null,
       h('p', {}, '如果您換了帳號，或覺得不對勁，請聯絡管理員處理。'),
       btn('回到登入', function () { welcome(); }));
   }
@@ -232,7 +354,7 @@
     var L = me.logins;
     function done(d) { setMe(d.me); loginMethods('已加上，下次可以用這個方式登入。'); }
     function line() {
-      if (!window.liff.isLoggedIn()) { save(LINK, '1'); return lineOpen(); }   // 登入 LINE 後會回到這一頁
+      if (!window.liff.isLoggedIn()) { save(LINK, 'LINE'); return lineOpen(); }   // 登入 LINE 後會回到這一頁
       run(function () {
         return api('addLogin', { idToken: window.liff.getIDToken() }).then(done, function (e) {
           if (e.code === 'LINE' && !window.liff.isInClient()) { window.liff.logout(); throw { message: 'LINE 登入已過期，請再按一次。' }; }
@@ -244,8 +366,10 @@
     show(top(true), h('h1', {}, '登入方式'), msg ? h('div', { class: 'info', role: 'status' }, msg) : null,
       h('p', {}, '多設定一種，換手機或忘記帳號時比較不怕登不進來。'),
       row('LINE', L.LINE, btn('加上 LINE 登入', line)),
-      C.GOOGLE_CLIENT_ID || L.Google ? row('Google', L.Google, googleButton(function (d) { return api('addLogin', d).then(done); })) : null,
+      (OPT && OPT.google) || L.Google ? row('Google', L.Google, btn('加上 Google 登入', function () { googleOpen(true); })) : null,
       C.EMAIL_LOGIN || L.Email ? row('Email', L.Email, btn('加上 Email 登入', function () { emailForCode('addLogin', done, function () { loginMethods(); }); })) : null,
+      L.Phone ? h('div', { class: 'card' }, h('b', { class: 't' }, KIND.Phone), h('div', {}, '✅ 已設定：' + fmt(L.Phone)), btn('更改密碼', changePassword))
+        : OPT && OPT.phone ? row(KIND.Phone, false, btn('加上手機號碼登入', function () { addPhone(done); })) : null,
       h('p', { class: 'note' }, '要更換或移除，請聯絡管理員。'));
   }
   function manager() { return role && (role.role === '輔導法師' || role.role === '管理員'); }
@@ -270,6 +394,7 @@
       manager() ? btn('📤 上傳每月場次', uploadHome) : null,
       manager() ? btn('✅ 登入申請', function () { run(applications); }) : null,
       role && role.role === '管理員' ? btn('🔎 查名單', people) : null,
+      role && role.role === '輔導法師' && me.logins ? btn('🔎 幫人重設密碼', people) : null,
       others.length ? h('h2', {}, '切換身分') : null,
       others.map(function (r) { return btn(r.role + '・' + r.scope + (r.role === '宣講員' ? '（認領、小遊戲）' : ''), function () { role = r; save(ROLE_KEY, r.id); home(); }); }),
       me.waiting.length ? h('h2', {}, '名單上還有的身分') : null,
@@ -280,7 +405,7 @@
       me.notices.length ? h('h2', {}, '通知') : null,
       me.notices.map(function (n) { return h('div', { class: 'card' }, n.text, h('div', { class: 'note' }, n.at)); }),
       role && role.role !== '宣講員' ? btn('✉️ 通知信箱：' + (me.email || '尚未設定'), emailForm) : null,
-      me.logins && (C.GOOGLE_CLIENT_ID || C.EMAIL_LOGIN) ? btn('🔑 登入方式', function () { loginMethods(); }) : null,
+      me.logins ? btn('🔑 登入方式', function () { run(function () { return options().then(function () { loginMethods(); }); }); }) : null,
       h('p', { class: 'note' }, '網頁版本：' + VERSION));
   }
 
@@ -589,7 +714,7 @@
           run(function () { return api('decide', { appId: a.id, approve: approve, candidateId: c ? c.value : '' }).then(function () { return applications(); }); });
         }
         return h('div', { class: 'card' }, h('b', { class: 't' }, a.name), h('div', {}, '申請身分：' + a.role), h('div', {}, '區域：' + a.area),
-          h('div', {}, '☎ ', tel(a.phone)), h('div', { class: 'note' }, '申請時間：' + a.at + (a.via && a.via.length ? '・用 ' + a.via.join('、') + ' 登入' : '')),
+          h('div', {}, '☎ ', tel(a.phone)), h('div', { class: 'note' }, '申請時間：' + a.at + (a.via && a.via.length ? '・用 ' + kinds(a.via) + ' 登入' : '')),
           h('p', { class: a.matched ? 'info' : 'err' }, a.matched ? '姓名和手機都與名單相符。' : '與名單不完全相符，建議先打電話確認。'),
           a.candidates.length ? h('p', {}, '請選擇名單上的人：') : h('p', {}, '名單上找不到相近的人，請用姓名搜尋。'),
           a.candidates.map(function (c) {
@@ -604,22 +729,31 @@
   }
 
   function people() {
-    var box = h('div', {});
+    var box = h('div', {}), admin = role.role === '管理員';
     function find() {
       return api('searchPeople', { search: val('q') }).then(function (d) {
         box.textContent = '';
         if (!d.items.length) box.appendChild(h('p', {}, '找不到這個姓名。'));
         d.items.forEach(function (p) {
           box.appendChild(h('div', { class: 'card' }, h('b', { class: 't' }, p.name), h('div', {}, p.roles.join('、')), h('div', {}, p.area),
-            h('div', {}, '☎ ' + (fmt(p.phone) || '沒有手機資料')), h('span', { class: 'tag' }, (p.active ? '' : '已停用・') + (p.bound ? '已綁定 ' + (p.logins || ['LINE']).join('、') : '尚未登入過')),
-            p.bound ? btn('解除登入綁定', function () {
+            h('div', {}, '☎ ' + (fmt(p.phone) || '沒有手機資料')), h('span', { class: 'tag' }, (p.active ? '' : '已停用・') + (p.bound ? '已綁定 ' + kinds(p.logins) : '尚未登入過')),
+            p.canReset ? btn('重設密碼', function () {
+              if (confirm('請先打電話確認是「' + p.name + '」本人。確定要重設密碼嗎？')) run(function () { return api('resetPassword', { personId: p.id }).then(function (r) { tempPassword(p, r); }); });
+            }) : null,
+            admin && p.bound ? btn('解除登入綁定', function () {
               if (confirm('解除後，「' + p.name + '」要重新核對名單才能登入。確定嗎？')) run(function () { return api('unbind', { personId: p.id }).then(find); });
             }) : null));
         });
       });
     }
-    show(top(true), h('h1', {}, '查名單'), h('form', { onsubmit: function (e) { e.preventDefault(); run(find); } },
+    show(top(true), h('h1', {}, admin ? '查名單' : '幫人重設密碼'), admin ? null : h('p', {}, '只能查到您負責區域的宣講員和會長。有設定「手機號碼和密碼」登入的人，才會出現重設按鈕。'), h('form', { onsubmit: function (e) { e.preventDefault(); run(find); } },
       h('label', { for: 'q' }, '姓名'), h('input', { id: 'q', required: true }), h('button', { class: 'p' }, '搜尋')), box);
+  }
+
+  function tempPassword(p, r) {
+    show(top(true), h('h1', {}, '臨時密碼'), h('p', {}, '請用電話告訴「' + p.name + '」：'), h('div', { class: 'info code' }, r.password.slice(0, 4) + ' ' + r.password.slice(4)),
+      h('p', {}, r.hours + ' 小時內有效。對方用手機號碼和這組密碼登入後，會自己設定新密碼。'),
+      h('p', { class: 'err' }, '請不要傳到群組。離開這一頁後就看不到了。'), btn('完成', function () { goHome(); }, 'p'));
   }
 
   var games = window.Games({ h: h, btn: btn, show: show, top: top, api: api, run: run });
@@ -651,13 +785,24 @@
     show(h('h1', {}, '宣講認領平台'), h('p', {}, '平台還在準備中，尚未開放登入。'));
     return;
   }
+  var back = googleBack();   // 要在載入 LINE 工具之前處理
+  if (!load(KEY)) options().then(function (changed) { if (changed && atWelcome && !touched) welcome(welcomeMsg); });
   sdk().then(function () { return window.liff.init({ liffId: C.LIFF_ID }); }).then(function () {
     if (load(KEY)) return api('me').then(function (d) {
       setMe(d.me);
+      if (back && back.link) {
+        if (back.failed) return options().then(function () { loginMethods('Google 登入沒有完成，請再試一次。'); });
+        return Promise.all([api('addLogin', back.data), options()]).then(function (r) { setMe(r[0].me); loginMethods('已加上，下次可以用這個方式登入。'); }, function (e) {
+          if (e.code === 'LOGIN') throw e;
+          home(); fail(e);
+        });
+      }
       if (!load(LINK) || !me.logins) return home();
       save(LINK, '');
-      loginMethods(window.liff.isLoggedIn() ? '已登入 LINE，請再按一次「加上 LINE 登入」就完成。' : '');
+      return options().then(function () { loginMethods(window.liff.isLoggedIn() ? '已登入 LINE，請再按一次「加上 LINE 登入」就完成。' : ''); });
     });
+    if (back && back.failed) return welcome('Google 登入沒有完成，請再試一次。');
+    if (back) return api('login', back.data).then(function (d) { save(LAST, 'Google'); return entered(d); }, function (e) { return welcome(e.message); });
     if (load(WAIT)) return api('login', { wait: load(WAIT) }).then(entered);
     if (window.liff.isLoggedIn()) return lineLogin();
     welcome();
