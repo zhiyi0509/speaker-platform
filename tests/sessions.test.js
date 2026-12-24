@@ -121,7 +121,7 @@ test('舊試算表更新後補上新欄位，資料不動', () => {
   const a = create(), sh = a.sheets['場次'];
   sh.data = sh.data.map(r => r.slice(0, 12));
   const before = JSON.stringify(sh.data.slice(1));
-  assert.throws(() => a.fresh(g => g.rows_('場次')), /缺少欄位/);
+  assert.throws(() => a.fresh(g => g.rows_('場次')), /建立或更新分頁/);
   a.g.setup_();
   assert.equal(a.fresh(g => g.rows_('場次').length), 4);
   assert.equal(JSON.stringify(sh.data.slice(1)), before);
