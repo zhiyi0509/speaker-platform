@@ -208,7 +208,7 @@
       manager() ? btn('✅ 登入申請', function () { run(applications); }) : null,
       role && role.role === '管理員' ? btn('🔎 查名單', people) : null,
       others.length ? h('h2', {}, '切換身分') : null,
-      others.map(function (r) { return btn(r.role + '・' + r.scope, function () { role = r; save(ROLE_KEY, r.id); home(); }); }),
+      others.map(function (r) { return btn(r.role + '・' + r.scope + (r.role === '宣講員' ? '（認領、小遊戲）' : ''), function () { role = r; save(ROLE_KEY, r.id); home(); }); }),
       me.waiting.length ? h('h2', {}, '名單上還有的身分') : null,
       me.waiting.map(function (r) {
         return r.asked ? h('p', { class: 'info' }, r.role + '・' + r.scope + '：等候核准中')
@@ -538,6 +538,22 @@
 
   var games = window.Games({ h: h, btn: btn, show: show, top: top, api: api, run: run });
 
+  // 手機可能沿用舊網頁：開啟後在背景比對版本，有新版就更新快取並重新載入一次。
+  // 使用者已經開始操作時不打斷，下次開啟就會是新版。
+  var touched = false;
+  ['pointerdown', 'keydown'].forEach(function (t) { document.addEventListener(t, function () { touched = true; }, { once: true }); });
+  function checkUpdate() {
+    var here = location.href.split('#')[0];
+    if (VERSION === '測試') return;
+    fetch(here, { cache: 'reload' }).then(function (r) { return r.ok ? r.text() : ''; }).then(function (t) {
+      var v = (/app\.js\?v=(\w+)/.exec(t) || [])[1];
+      if (!v || v === VERSION || touched) return;
+      // 同一版本只重載一次；不能記錄時就不重載，避免一直重複
+      try { if (sessionStorage.getItem('updated_to') === v) return; sessionStorage.setItem('updated_to', v); } catch (e) { return; }
+      location.reload();
+    }).catch(function () { /* 離線時略過 */ });
+  }
+
   // ── 啟動 ──
   function sdk() {
     if (window.liff) return Promise.resolve();
@@ -558,5 +574,5 @@
     if (e && (e.code === 'LOGIN' || e.code === 'LINE')) return fail(e);
     show(h('h1', {}, '宣講認領平台'), h('p', { class: 'err' }, (e && e.ok === false && e.message) || '無法開啟，請檢查網路後再試一次。'),
       btn('再試一次', function () { location.reload(); }, 'p'), btn('重新登入', function () { save(KEY, ''); location.reload(); }));
-  });
+  }).finally(checkUpdate);
 })();

@@ -24,5 +24,6 @@ http.createServer((q, s) => {
   const f = path.join(__dirname, '..', 'docs', p === '/' ? 'index.html' : path.basename(p));
   if (!fs.existsSync(f)) { s.statusCode = 404; return s.end(); }
   s.setHeader('Content-Type', (types[path.extname(f)] || 'text/plain') + ';charset=utf-8');
+  s.setHeader('Cache-Control', 'max-age=600'); // 和 GitHub Pages 相同
   s.end(fs.readFileSync(f));
 }).listen(process.env.PORT || 8080, '127.0.0.1');
