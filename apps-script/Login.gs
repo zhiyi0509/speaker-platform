@@ -127,7 +127,7 @@ function me_(person) {
       v.asked = asked.indexOf(r['身分']) >= 0;
       return v;
     }),
-    email: person['Email'],
+    email: person['Email'], unfilled: unfilled_(id),
     notices: noticesFor_(person)
   };
 }

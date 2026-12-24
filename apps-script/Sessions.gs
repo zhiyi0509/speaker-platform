@@ -27,13 +27,16 @@ function listSessions_(req) {
   var role = requireRole_(person, req.roleId);
   var speaker = role['身分'] === ROLE.SPEAKER;
   var now = now_(), today = today_();
-  var branches = {}, names = {}, joint = {};
+  var branches = {}, names = {}, joint = {}, groups = {}, ix = resultIndex_();
   rows_('分會').forEach(function (b) { branches[b['分會編號']] = b; });
   rows_('人員').forEach(function (p) { names[p['人員編號']] = p; });
   var all = activeSessions_().filter(function (s) { return branches[s['分會編號']]; });
   all.forEach(function (s) {
     var j = s['聯合場次編號'];
-    if (j) (joint[j] = joint[j] || []).push(branches[s['分會編號']]['分會']);
+    if (j) {
+      (joint[j] = joint[j] || []).push(branches[s['分會編號']]['分會']);
+      (groups[j] = groups[j] || []).push(s);
+    }
   });
 
   var items = all.filter(function (s) {
@@ -56,6 +59,13 @@ function listSessions_(req) {
     if (!speaker) {
       v.speakerPhone = who ? who['手機'] : '';
       v.openAt = s['開放時間'] > now ? s['開放時間'] : '';
+    }
+    // 走到這裡的人都有權看：本人、該區法師、該分會會長、管理員。
+    if (s['認領人編號']) {
+      var res = resultView_(ix, groups[s['聯合場次編號']] || [s], person['人員編號'], names);
+      v.record = res.record; v.reflection = res.reflection; v.feedback = res.feedback;
+      v.started = started_(s);
+      v.own = s['認領人編號'] === person['人員編號'];
     }
     v.canCancel = mine && daysTo_(s['日期']) >= CANCEL_DAYS;
     return v;
@@ -132,6 +142,7 @@ function cancel_(req) {
 function assertManage_(role, group) {
   if (!group.every(function (s) { return covers_(role, branchOf_(s)); })) throw appError_('FORBIDDEN', '這個場次不在您負責的區域。');
   if (group[0]['日期'] < today_()) throw appError_('GONE', '這一場的日期已經過了，不能再更改。');
+  if (recordOf_(group)) throw appError_('GONE', '宣講員已填寫紀錄，不能再更改。');
 }
 
 /** 改派或直接指派宣講員。 */

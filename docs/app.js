@@ -197,8 +197,10 @@
     var others = me.roles.filter(function (r) { return !role || r.id !== role.id; });
     show(top(), h('h1', {}, '宣講認領平台'), msg ? h('div', { class: 'info', role: 'status' }, msg) : null,
       role ? h('p', {}, h('span', { class: 'tag' }, role.role + '・' + role.scope)) : h('p', {}, '您的身分還在等候核准。'),
+      role && role.role === '宣講員' && me.unfilled ? h('div', { class: 'info' }, '您有 ' + me.unfilled + ' 場宣講還沒填紀錄。', btn('去填寫', function () { run(function () { return sessions('mine'); }); }, 'p')) : null,
       role ? btn(role.role === '宣講員' ? '📅 認領場次' : '📅 看場次', function () { run(function () { return sessions('open'); }); }, 'p') : null,
       role && role.role === '宣講員' ? btn('🙋 我的認領', function () { run(function () { return sessions('mine'); }); }) : null,
+      role ? btn('📊 宣講次數', function () { run(counts); }) : null,
       manager() ? btn('📤 上傳每月場次', uploadHome) : null,
       manager() ? btn('✅ 登入申請', function () { run(applications); }) : null,
       role && role.role === '管理員' ? btn('🔎 查名單', people) : null,
@@ -225,15 +227,19 @@
       d.items.forEach(function (s) { s.jointNames = s.jointNames || []; });
       var speaker = role.role === '宣講員', box = h('div', { 'aria-live': 'polite' });
       var views = speaker ? [] : [['', '全部'], ['open', '待認領'], ['taken', '已認領'], ['past', '已過日期']];
+      if (role.role === '輔導法師' || role.role === '分會會長') views.push(['fb', '等我回饋']);
       if (!speaker && view === 'open') view = '';
       function draw() {
         var list = d.items.filter(function (s) {
           if (area && s.district !== area) return false;
           if (view === 'mine') return s.mine;
+          if (view === 'fb') return canFeedback(s) && !myFeedback(s);
           if (view === 'past') return s.past;
           if (s.past) return false;
           return view === 'open' ? !s.claimed : view === 'taken' ? s.claimed : true;
         });
+        // 我的認領：待填紀錄的排最前面，其次是還沒宣講的，已完成的排最後
+        if (view === 'mine') list.sort(function (a, b) { return rank(a) - rank(b) || (a.date + a.time).localeCompare(b.date + b.time) * (rank(a) === 2 ? -1 : 1); });
         box.textContent = '';
         box.appendChild(h('p', {}, list.length ? '共 ' + list.length + ' 場' : '目前沒有場次。'));
         list.forEach(function (s) { box.appendChild(sessionCard(s, function (m) { return sessions(view, area, m); })); });
@@ -248,6 +254,71 @@
       draw();
     });
   }
+  function rank(s) { return s.record ? 2 : s.started ? 0 : 1; }
+  function canFeedback(s) { return !!s.record && !s.own && (role.role === '輔導法師' || role.role === '分會會長'); }
+  function myFeedback(s) { return s.feedback.filter(function (f) { return f.mine; })[0]; }
+  // 紀錄、心得、回饋：三方看到的內容相同，只有按鈕不同
+  function results(s, reload) {
+    var fb = canFeedback(s) && myFeedback(s);
+    return [
+      s.record ? h('div', { class: 'info' }, h('div', { class: 'text' }, '📖 ' + s.record.title), h('div', {}, '👥 聽眾 ' + s.record.audience + ' 人')) : null,
+      s.reflection ? h('div', { class: 'info' }, h('b', {}, '宣講心得'), h('div', { class: 'text' }, s.reflection)) : null,
+      (s.feedback || []).map(function (f) { return h('div', { class: 'info' }, h('b', {}, '💬 ' + f.by), h('div', { class: 'text' }, f.text)); }),
+      s.mine && s.started ? btn(s.record ? '修改宣講紀錄' : '填寫宣講紀錄', function () { recordForm(s, reload); }, s.record ? '' : 'p') : null,
+      s.mine && s.record ? btn(s.reflection ? '修改心得' : '填寫宣講心得', function () { textForm(s, reload, 'saveReflection', '宣講心得', s.reflection, 2000, '這次宣講有什麼體會？'); }, s.reflection ? '' : 'p') : null,
+      canFeedback(s) ? btn(fb ? '修改我的回饋' : '給宣講員回饋', function () { textForm(s, reload, 'saveFeedback', '給 ' + s.speaker + ' 的回饋', fb ? fb.text : '', 1000, '寫下您的感謝、鼓勵或建議'); }, fb ? '' : 'p') : null
+    ];
+  }
+  function recordForm(s, reload) {
+    var r = s.record || {};
+    show(top(true), h('h1', {}, '宣講紀錄'), h('div', { class: 'card' }, facts(s)),
+      h('form', { onsubmit: function (e) {
+        e.preventDefault();
+        run(function () { return api('saveRecord', { id: s.id, title: val('title'), audience: val('audience') }).then(function () { return reload(s.record ? '已儲存修改。' : '紀錄已儲存，隨喜讚歎！接著可以填寫心得。'); }); });
+      } }, h('label', { for: 'title' }, '篇名'), h('input', { id: 'title', required: true, maxlength: 100, value: r.title || '' }),
+        h('label', { for: 'audience' }, '聽眾人數'), h('input', { id: 'audience', required: true, inputmode: 'numeric', maxlength: 5, value: r.audience || '' }),
+        s.jointNames.length > 1 ? h('p', { class: 'note' }, '聯合宣講只要填一次，人數請填全部分會的總人數。') : null,
+        h('button', { class: 'p' }, '儲存')),
+      btn('返回', function () { run(function () { return reload(); }); }));
+  }
+  // 打字時先存在這支手機，萬一斷線或關掉網頁也不會白寫；送出後就清除。
+  function textForm(s, reload, action, title, old, max, hint) {
+    var key = 'draft_' + action + '_' + s.id, draftText = load(key);
+    var area = h('textarea', { id: 'text', required: true, maxlength: max, placeholder: hint }, draftText || old || '');
+    area.oninput = function () { save(key, area.value); };
+    show(top(true), h('h1', {}, title), h('div', { class: 'card' }, facts(s), s.record ? h('div', {}, '📖 ' + s.record.title) : null),
+      draftText && draftText !== old ? h('p', { class: 'info' }, '已帶入您上次還沒送出的內容。') : null,
+      h('form', { onsubmit: function (e) {
+        e.preventDefault();
+        run(function () { return api(action, { id: s.id, text: area.value }).then(function () { save(key, ''); return reload('已儲存。'); }); });
+      } }, h('label', { for: 'text' }, '內容（最多 ' + max + ' 字，之後可以修改）'), area, h('button', { class: 'p' }, '儲存')),
+      btn('返回', function () { run(function () { return reload(); }); }));
+  }
+
+  function counts() {
+    return api('counts').then(function (d) {
+      if (role.role === '宣講員') {
+        var x = d.items[0] || { total: 0, year: 0, audience: 0 };
+        show(top(true), h('h1', {}, '我的宣講次數'), h('div', { class: 'stat' }, h('div', {}, h('b', {}, x.total), '累計次數'), h('div', {}, h('b', {}, x.year), '今年次數'), h('div', {}, h('b', {}, x.audience), '累計聽眾')),
+          h('p', {}, x.total ? '每一次宣講都是一份供養，隨喜讚歎！' : '填寫第一次宣講紀錄後，就會開始累計。'), h('p', { class: 'note' }, '依宣講紀錄計算，聯合宣講算 1 次。'));
+        return;
+      }
+      var box = h('div', { 'aria-live': 'polite' }), q = h('input', { id: 'q', placeholder: '輸入姓名' });
+      function draw() {
+        var list = d.items.filter(function (p) { return p.name.indexOf(q.value.trim()) >= 0; });
+        box.textContent = '';
+        box.appendChild(h('p', {}, '共 ' + list.length + ' 位' + (list.length > 50 ? '，先顯示 50 位，請用姓名搜尋' : '')));
+        list.slice(0, 50).forEach(function (p) {
+          box.appendChild(h('div', { class: 'card' }, h('b', { class: 't' }, p.name), h('div', { class: 'note' }, p.district),
+            h('div', {}, '累計 ' + p.total + ' 次・今年 ' + p.year + ' 次'), role.role === '管理員' ? null : h('div', {}, '在' + d.scope + '：' + p.here + ' 次')));
+        });
+      }
+      q.oninput = draw;
+      show(top(true), h('h1', {}, '宣講次數'), h('p', { class: 'note' }, '依姓名排列。依宣講紀錄計算，聯合宣講算 1 次。'), h('label', { for: 'q' }, '搜尋宣講員'), q, box);
+      draw();
+    });
+  }
+
   function facts(s) {
     return [h('b', { class: 't' }, s.branch), h('div', { class: 'note' }, s.assoc + '・' + s.district),
       s.jointNames.length > 1 ? h('div', { class: 'info' }, '聯合宣講（整組一起認領）：' + s.jointNames.join('、')) : null,
@@ -269,11 +340,12 @@
       s.chairPhone ? h('div', {}, '👤 ' + s.chair + ' 會長　☎ ', tel(s.chairPhone)) : null,
       s.speaker && !s.mine ? h('div', {}, '🎤 ' + s.speaker + (s.speakerPhone ? '　☎ ' : ''), s.speakerPhone ? tel(s.speakerPhone) : null) : null,
       s.updatedAt ? h('div', { class: 'err' }, '資料已更新（' + s.updatedAt + '）') : null,
-      h('span', { class: 'tag' }, s.past ? '日期已過' : s.mine ? '我已認領' : s.claimed ? '已認領' : s.openAt ? s.openAt + ' 開放認領' : '待認領'),
+      h('span', { class: 'tag' }, s.record ? '已完成宣講' : s.past ? '日期已過' : s.mine ? '我已認領' : s.claimed ? '已認領' : s.openAt ? s.openAt + ' 開放認領' : '待認領'),
+      results(s, reload),
       role.role === '宣講員' && !s.claimed ? btn('我來認領', function () { act('claim', '確定認領嗎？\n' + what, '認領成功！請到「我的認領」查看會長電話，並提早聯絡會長。'); }, 'p') : null,
       s.canCancel ? btn('取消認領', function () { cancelForm(s, reload); }) : null,
-      s.mine && !s.past && !s.canCancel ? h('p', { class: 'note' }, '距離宣講不到 7 天，如需取消請聯絡輔導法師。') : null,
-      manager() && !s.past ? h('details', {}, h('summary', {}, '管理這一場'),
+      s.mine && !s.started && !s.canCancel ? h('p', { class: 'note' }, '距離宣講不到 7 天，如需取消請聯絡輔導法師。') : null,
+      manager() && !s.past && !s.record ? h('details', {}, h('summary', {}, '管理這一場'),
         s.claimed || s.openAt ? null : share(s),
         btn(s.claimed ? '改派宣講員' : '指派宣講員', function () { assignForm(s, reload); }),
         s.claimed ? btn('取消認領', function () { cancelForm(s, reload); }) : null,
