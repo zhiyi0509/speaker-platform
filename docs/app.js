@@ -264,6 +264,7 @@
 
   function form(r, help) {
     var area = h('div', {});
+    var master = r === '輔導法師', picks = null;
     var needArea = help ? r !== '管理員' : r === '分會會長' || r === '輔導法師';
     function fill(level) {
       var B = reg.branches, a = val('assoc'), d = val('district');
@@ -278,7 +279,8 @@
         l1.textContent = '';
         if (!a) return;
         var ds = uniq(B.filter(function (b) { return b.assoc === a; }).map(function (b) { return b.district; }));
-        select('district', '督導區', r === '輔導法師' ? '整個區協會' : '請選擇', ds.map(function (x) { return [x, x]; }), function () { fill(2); })
+        if (master) { picks = pickDistricts(ds.map(function (x) { return { name: x }; }), false); l1.appendChild(picks.el); return; }
+        select('district', '督導區', '請選擇', ds.map(function (x) { return [x, x]; }), function () { fill(2); })
           .forEach(function (e) { l1.appendChild(e); });
         return;
       }
@@ -291,11 +293,14 @@
     }
     function submit(ev) {
       ev.preventDefault();
+      var area2 = master && picks ? picks.value() : null;
+      if (master && !(area2 && (area2.whole || area2.districts.length))) return fail({ message: '請選擇區協會，並勾選您負責的督導區。' });
       reg.name = val('name'); reg.phone = val('phone');
       run(function () {
         return api('register', {
           ticket: reg.ticket, role: r, help: !!help, name: reg.name, phone: reg.phone,
-          assoc: val('assoc'), district: val('district'), branchId: val('branch')
+          assoc: val('assoc'), district: val('district'), branchId: val('branch'),
+          districts: area2 ? area2.districts : undefined, whole: area2 ? area2.whole : undefined
         }).then(function (d) {
           if (d.state === 'nomatch') return noMatch(r);
           if (d.state === 'taken') return taken(d);
@@ -313,6 +318,32 @@
         h('button', { class: 'p' }, r === '宣講員' && !help ? '登入' : '送出申請')),
       btn('重新選擇身分', chooseRole));
     if (needArea) fill(0);
+  }
+
+  // 法師可勾選多個督導區；勾「整個區協會」時不必再勾個別督導區
+  function pickDistricts(list, whole) {
+    var all = h('input', { type: 'checkbox', checked: whole ? '' : undefined, onchange: sync }), boxes = list.map(function (d) { return h('input', { type: 'checkbox', value: d.name, checked: d.mine ? '' : undefined }); });
+    function sync() { boxes.forEach(function (b) { b.disabled = all.checked; if (all.checked) b.checked = false; }); }
+    sync();
+    return {
+      el: h('fieldset', {}, h('legend', {}, '負責的督導區（可以勾選多個）'), h('label', { class: 'pick' }, all, h('span', {}, '整個區協會')),
+        boxes.map(function (b) { return h('label', { class: 'pick' }, b, h('span', {}, b.value)); })),
+      value: function () { return { whole: all.checked, districts: boxes.filter(function (b) { return b.checked; }).map(function (b) { return b.value; }) }; }
+    };
+  }
+  function areaForm() {
+    return api('myArea').then(function (d) {
+      var picks = pickDistricts(d.all, d.whole);
+      show(top(true), h('h1', {}, '我負責的督導區'), h('p', {}, h('span', { class: 'tag' }, d.assoc)),
+        d.asked ? h('div', { class: 'info' }, '等候管理員核准中：' + d.asked) : null,
+        h('p', {}, '勾選後送出，管理員核准才會生效。核准前仍照原本的範圍。'),
+        h('form', { onsubmit: function (e) {
+          e.preventDefault();
+          var v = picks.value();
+          if (!v.whole && !v.districts.length) return fail({ message: '請至少勾選一個督導區。' });
+          run(function () { return api('askArea', v).then(function (r) { return goHome(r.same ? '和目前的範圍相同，不需要申請。' : '已送出，等候管理員核准。'); }); });
+        } }, picks.el, h('button', { class: 'p' }, '送出申請')));
+    });
   }
 
   function noMatch(r) {
@@ -395,6 +426,7 @@
       manager() ? btn('✅ 登入申請', function () { run(applications); }) : null,
       role && role.role === '管理員' ? btn('🔎 查名單', people) : null,
       role && role.role === '輔導法師' && me.logins ? btn('🔎 幫人重設密碼', people) : null,
+      role && role.role === '輔導法師' ? btn('📍 我負責的督導區', function () { run(areaForm); }) : null,
       others.length ? h('h2', {}, '切換身分') : null,
       others.map(function (r) { return btn(r.role + '・' + r.scope + (r.role === '宣講員' ? '（認領、小遊戲）' : ''), function () { role = r; save(ROLE_KEY, r.id); home(); }); }),
       me.waiting.length ? h('h2', {}, '名單上還有的身分') : null,
@@ -716,6 +748,7 @@
         return h('div', { class: 'card' }, h('b', { class: 't' }, a.name), h('div', {}, '申請身分：' + a.role), h('div', {}, '區域：' + a.area),
           h('div', {}, '☎ ', tel(a.phone)), h('div', { class: 'note' }, '申請時間：' + a.at + (a.via && a.via.length ? '・用 ' + kinds(a.via) + ' 登入' : '')),
           h('p', { class: a.matched ? 'info' : 'err' }, a.matched ? '姓名和手機都與名單相符。' : '與名單不完全相符，建議先打電話確認。'),
+          a.grant ? h('div', { class: 'info' }, '核准後負責：' + a.grant) : null,
           a.candidates.length ? h('p', {}, '請選擇名單上的人：') : h('p', {}, '名單上找不到相近的人，請用姓名搜尋。'),
           a.candidates.map(function (c) {
             return h('label', { class: 'pick' }, h('input', { type: 'radio', name: name, value: c.roleId, checked: a.matched && a.candidates.length === 1 ? '' : undefined }),

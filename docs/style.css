@@ -49,3 +49,5 @@ button.way{display:flex;align-items:center;gap:14px;min-height:76px;margin:16px 
 .way>svg{flex:none;width:26px;height:26px;opacity:.55}
 .last{position:absolute;top:-14px;right:18px;background:#9c0f0f;color:#fff;border-radius:99px;padding:1px 12px;font-size:18px;font-weight:700}
 .foot{border-top:2px solid var(--gl);margin-top:24px;padding-top:8px}
+fieldset{border:0;margin:16px 0 0;padding:0}
+legend{font-weight:700;padding:0}

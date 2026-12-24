@@ -101,7 +101,7 @@ function setPassword_(req) {
 function canReset_(role, person) {
   if (!person[LOGIN_COL.Phone] || person['啟用'] !== '是') return false;
   if (role['身分'] === ROLE.ADMIN) return true;
-  var all = rows_('身分').filter(function (r) { return r['人員編號'] === person['人員編號'] && r['核准狀態'] !== RETIRED; });
+  var all = rows_('身分').filter(function (r) { return r['人員編號'] === person['人員編號'] && live_(r); });
   return all.length > 0 && all.every(function (r) { return [ROLE.SPEAKER, ROLE.CHAIR].indexOf(r['身分']) >= 0 && covers_(role, r); });
 }
 
