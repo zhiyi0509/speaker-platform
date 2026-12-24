@@ -1,0 +1,127 @@
+<!DOCTYPE html>
+<html lang="zh-Hant"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>宣講平台＋遊戲（原型）</title>
+<style>
+:root{--bg:#f6f3ea;--card:#fff;--ink:#2b2b2b;--g:#254d43;--gl:#e3efe9;--ac:#b8862b;box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}
+@media(prefers-color-scheme:dark){:root:not([data-theme="light"]){--bg:#17201d;--card:#22302b;--ink:#eee;--g:#7fc4ad;--gl:#2c4039;--ac:#e0b45a}}
+*{box-sizing:border-box}html,body{margin:0;background:var(--bg);color:var(--ink);font:18px/1.6 "Noto Sans TC",system-ui,sans-serif}
+main{max-width:480px;margin:auto;padding:16px}
+h1{font-size:24px;margin:8px 0}h2{font-size:21px;margin:8px 0}
+.card{background:var(--card);border-radius:16px;padding:16px;margin:12px 0;box-shadow:0 1px 4px #0002}
+button{font:inherit;width:100%;min-height:56px;margin:8px 0;padding:12px 16px;border:2px solid var(--g);border-radius:14px;background:var(--card);color:var(--ink);text-align:left}
+button.p{background:var(--g);color:#fff;text-align:center}
+button.ok{background:var(--gl)}button.sel{outline:3px solid var(--ac)}
+.top{display:flex;justify-content:space-between;align-items:center;font-size:16px}
+.top button{width:auto;min-height:44px;margin:0;padding:6px 14px}
+.garden{font-size:30px;line-height:1.5;word-break:break-all;min-height:90px}
+.stat{display:flex;gap:8px;text-align:center;font-size:16px}.stat div{flex:1;background:var(--gl);border-radius:12px;padding:8px}.stat b{display:block;font-size:26px}
+.fb{background:var(--gl);border-radius:12px;padding:12px;margin:8px 0}
+.grid{display:grid;grid-template-columns:1fr 1fr 1fr;gap:8px}.grid button{min-height:76px;text-align:center;font-size:17px;margin:0;padding:6px}
+.note{font-size:14px;opacity:.7}input,textarea{width:100%;font:inherit;padding:12px;margin:4px 0 8px;border:2px solid var(--g);border-radius:12px;background:var(--card);color:var(--ink)}.tag{display:inline-block;background:var(--gl);border-radius:8px;padding:2px 10px;font-size:15px}
+</style></head><body><main id="app"></main>
+<script>
+var S={talks:7,aud:326,refl:4,seeds:0,flow:0};
+var Q=[
+{t:'您剛在平台認領了本月的分會宣講。接下來最好先做什麼？',o:[
+['直接等到當天再說',0,'沒關係，不過提早聯絡，會長會更安心。'],
+['提早與會長聯絡，確認時間、地點與聽眾對象',1,'很圓融！先了解對象，講題才準備得貼切。'],
+['請法師代為轉達',0,'法師很忙，宣講員與會長直接聯絡更順暢。']]},
+{t:'對象是社區關懷據點的長輩，您想怎麼準備講題？',o:[
+['挑生活化的主題，例如健康與樂齡，並設計互動',1,'很好！長輩喜歡能分享自己經驗的課堂。'],
+['準備很深的教理，一口氣講完',0,'內容珍貴，但分成小段、加入例子更容易吸收。'],
+['照去年的講稿，不用改',0,'可以參考，但依對象微調會更貼心。']]},
+{t:'宣講當天，您預計幾點到場？',o:[
+['提早 30 分鐘，試音、看場地',1,'很周到！也能和會長先結個善緣。'],
+['剛好開始前一刻',0,'有點趕，萬一設備出狀況會緊張。'],
+['看交通狀況再說',0,'建議預留緩衝，心也比較安定。']]},
+{t:'講到一半，看見幾位長輩有點倦了。您會？',o:[
+['帶大家做幾分鐘暖身氣功或提問互動',1,'很圓融！動一動、聊一聊，氣氛馬上回來。'],
+['加快速度，把內容講完',0,'時間雖掌握了，但大家可能更累。'],
+['提高音量繼續講',0,'聲音大不等於聽進去，換個方式更好。']]},
+{t:'宣講結束後，最合適的做法是？',o:[
+['盡快到平台填寫篇名、人數，再寫一段心得',1,'太好了！記錄趁新鮮最完整，也讓法師與會長都能給您回饋。'],
+['過幾週再補',0,'容易忘記細節，建議七日內完成。'],
+['口頭告訴會長就好',0,'口頭很溫暖，但平台留下紀錄，大家才都看得到。']]}];
+var B=[['蓮花分會','台北'],['菩提分會','台中'],['福慧分會','高雄'],['慈光分會','花蓮'],['祥和分會','嘉義'],['清涼分會','新竹']];
+var M={sel:null,done:{},cards:[]};
+var $=function(h){document.getElementById('app').innerHTML=h};
+function bar(t){return '<div class="top"><span>🙏 王師姊（示範）</span>'+(t?'<button onclick="home()">回首頁</button>':'')+'</div>'}
+function home(){$(bar(0)+'<h1>宣講之路</h1><p class="note">原型示範，資料為假資料。只看自己的成長，不比較。</p>'+
+'<button class="p" onclick="garden()">🌳 我的福田花園</button><button class="p" onclick="flow(0)">🚶 宣講一日行</button><button class="p" onclick="match()">🏯 認識分會</button>'+
+'<div class="card">本月提醒：您認領的宣講紀錄，請於宣講後七日內填寫。</div>')}
+function garden(){
+var fl=Math.floor(S.aud/50);
+$(bar(1)+'<h2>我的福田花園</h2><div class="stat"><div><b>'+S.talks+'</b>宣講次數</div><div><b>'+S.aud+'</b>聽眾人數</div><div><b>'+S.refl+'</b>心得燈籠</div></div>'+
+'<div class="card garden">'+'🌳'.repeat(S.talks)+'<br>'+'🌸'.repeat(fl)+'<br>'+'🏮'.repeat(S.refl)+'</div>'+
+'<p>每完成一次宣講紀錄，長出一棵樹；每 50 位聽眾開一朵花；每篇心得點亮一盞燈。</p>'+
+'<div class="fb">您已完成 '+S.talks+' 次宣講，福田越種越廣，隨喜讚歎！</div>'+
+'<p>福田種子：'+S.seeds+' 顆</p>'+(S.seeds?'<button class="p" onclick="S.seeds--;S.ex=(S.ex||0)+50;garden()">🌱 種下一顆種子（多開一朵花）</button>':'<p class="note">玩「宣講一日行」可獲得種子。</p>'))}
+function flow(i){
+if(i>=Q.length){S.seeds++;$(bar(1)+'<h2>🎉 圓滿一日行</h2><div class="fb">您走完了宣講的一整天，得到一顆福田種子！</div><button class="p" onclick="garden()">到花園種下</button><button onclick="flow(0)">再玩一次</button>');return}
+var q=Q[i];
+$(bar(1)+'<p class="note">第 '+(i+1)+' / '+Q.length+' 站</p><h2>'+q.t+'</h2>'+q.o.map(function(o,k){return '<button onclick="pick('+i+','+k+')">'+o[0]+'</button>'}).join(''))}
+function pick(i,k){
+var q=Q[i],o=q.o[k],best=q.o.filter(function(x){return x[1]})[0];
+$(bar(1)+'<h2>'+q.t+'</h2><button class="sel">'+o[0]+'</button><div class="fb">'+o[2]+(o[1]?'':'<br><b>更圓融的做法：</b>'+best[0])+'</div><button class="p" onclick="flow('+(i+1)+')">下一站</button>')}
+function match(){
+var c=[];B.forEach(function(b,i){c.push({id:i,t:b[0]});c.push({id:i,t:'📍'+b[1]})});
+c.sort(function(a,b){return (a.t>b.t)-(a.t<b.t)||0});
+c=c.map(function(x,n){return {x:x,r:Math.sin(n*7.3+1)}}).sort(function(a,b){return a.r-b.r}).map(function(a){return a.x});
+M={sel:null,done:{},cards:c};mdraw()}
+function mdraw(){
+var n=Object.keys(M.done).length/2;
+$(bar(1)+'<h2>認識分會</h2><p>點兩張牌，把分會和所在地配成一對。已配對 '+n+' / '+B.length+'</p><div class="grid">'+
+M.cards.map(function(c,i){return '<button class="'+(M.done[i]?'ok':'')+(M.sel===i?' sel':'')+'" onclick="mt('+i+')">'+c.t+'</button>'}).join('')+'</div>'+
+(n===B.length?'<div class="fb">全部配對完成！您認識了這些分會，宣講時更熟悉。</div><button class="p" onclick="match()">再玩一次</button>':''))}
+function mt(i){
+if(M.done[i]||M.sel===i)return;
+if(M.sel===null){M.sel=i;mdraw();return}
+var a=M.cards[M.sel],b=M.cards[i];
+if(a.id===b.id){M.done[M.sel]=1;M.done[i]=1;M.sel=null;mdraw()}
+else{M.sel=i;mdraw()}}
+var R,B0={'王師姊':6,'李師兄':2};
+var D=[
+{id:1,br:'蓮花分會',ar:'北區',d:'12/13',tm:'19:00',pl:'蓮花道場 2 樓',ch:'陳會長',ph:'0912-000-111',sp:'李師兄',rec:{t:'如何預防失智',n:35},rf:'長輩很投入，氣功暖身效果好。',fb:[]},
+{id:2,br:'蓮花分會',ar:'北區',d:'12/27',tm:'19:00',pl:'蓮花道場 2 樓',ch:'陳會長',ph:'0912-000-111',sp:'',rec:null,rf:'',fb:[]},
+{id:3,br:'清涼分會',ar:'北區',d:'12/20',tm:'14:00',pl:'清涼講堂',ch:'林會長',ph:'0922-000-222',sp:'',rec:null,rf:'',fb:[]},
+{id:4,br:'菩提分會',ar:'中區',d:'12/21',tm:'19:30',pl:'菩提會館',ch:'黃會長',ph:'0933-000-333',sp:'',rec:null,rf:'',fb:[]}];
+function cnt(n){return (B0[n]||0)+D.filter(function(c){return c.sp===n&&c.rec}).length}
+function who(){return R==='m'?'輔導法師（北區）':R==='c'?'蓮花分會會長':'王師姊（宣講員）'}
+function bar(){return '<div class="top"><span>👤 '+who()+'</span><span><button onclick="home()">首頁</button> <button onclick="start()">換身分</button></span></div>'}
+function vis(){return D.filter(function(c){return R==='m'?c.ar==='北區':R==='c'?c.br==='蓮花分會':(!c.sp||c.sp==='王師姊')})}
+function st(c){return !c.sp?'待認領':!c.rec?'已認領・'+c.sp:'已完成・'+c.sp}
+function start(){$('<h1>宣講認領平台</h1><p>請選擇示範身分（各身分只看到自己範圍的資料）</p><button class="p" onclick="R=\'m\';home()">🙏 輔導法師（北區）</button><button class="p" onclick="R=\'s\';home()">🎤 宣講員 王師姊</button><button class="p" onclick="R=\'c\';home()">🏯 蓮花分會會長</button><p class="note">原型為假資料，關閉頁面後不保留。</p>')}
+function home(){var h=bar()+'<h1>宣講認領平台</h1>';
+if(R==='m')h+='<button class="p" onclick="up()">＋ 上傳本月可認領場次</button>';
+h+='<button onclick="cn()">📊 宣講次數</button>';
+if(R==='s')h+='<button onclick="gameHome()">🎮 宣講之路小遊戲</button>';
+$(h+'<h2>'+(R==='s'?'可認領與我的場次':'我的範圍場次')+'</h2>'+vis().map(cd).join(''))}
+function cd(c){var h='<div class="card"><b>'+c.br+'</b>（'+c.ar+'）<br>📅 '+c.d+' '+c.tm+'<br>📍 '+c.pl+'<br>👤 '+c.ch+' ☎ '+c.ph+'<br><span class="tag">'+st(c)+'</span>';
+if(c.rec)h+='<div class="fb">篇名：'+c.rec.t+'｜聽眾：'+c.rec.n+' 人</div>';
+if(c.rf)h+='<div class="fb">心得：'+c.rf+'</div>';
+c.fb.forEach(function(f){h+='<div class="fb">💬 '+f.by+'：'+f.tx+'</div>'});
+if(R==='s'&&!c.sp)h+='<button class="p" onclick="claim('+c.id+')">我來認領</button>';
+if(R==='s'&&c.sp==='王師姊'){if(!c.rec)h+='<button onclick="rec('+c.id+')">填宣講紀錄</button>';else if(!c.rf)h+='<button onclick="rfl('+c.id+')">填宣講心得</button>'}
+if(R!=='s'&&c.rec&&!c.fb.some(function(f){return f.r===R}))h+='<button class="p" onclick="fbk('+c.id+')">給回饋</button>';
+return h+'</div>'}
+function F(t,f,go){$(bar()+'<h2>'+t+'</h2>'+f.map(function(x){return '<label>'+x[1]+'</label>'+(x[2]==='a'?'<textarea id="'+x[0]+'" rows="4"></textarea>':'<input id="'+x[0]+'" type="'+(x[2]||'text')+'">')}).join('')+'<div id="e" class="note"></div><button class="p" onclick="'+go+'">送出</button><button onclick="home()">取消</button>')}
+function v(i){return document.getElementById(i).value.trim()}
+function need(a){if(a.some(function(i){return !v(i)})){document.getElementById('e').textContent='請把欄位填完整';return 1}}
+function G(id){return D.filter(function(c){return c.id===id})[0]}
+function up(){F('上傳可認領場次（北區）',[['b','分會名稱'],['d','日期（例：1/17）'],['t','月例會時間'],['p','地點'],['c','會長姓名'],['h','會長電話','tel']],'sv()')}
+function sv(){if(need(['b','d','t','p','c','h']))return;D.push({id:D.length+1,br:v('b'),ar:'北區',d:v('d'),tm:v('t'),pl:v('p'),ch:v('c'),ph:v('h'),sp:'',rec:null,rf:'',fb:[]});home()}
+function claim(i){G(i).sp='王師姊';home()}
+function rec(i){F('宣講紀錄・'+G(i).br+' '+G(i).d,[['t','篇名'],['n','聽眾人數','number']],'sr('+i+')')}
+function sr(i){if(need(['t','n']))return;G(i).rec={t:v('t'),n:+v('n')};home()}
+function rfl(i){F('宣講心得・'+G(i).br+' '+G(i).d,[['x','心得','a']],'sx('+i+')')}
+function sx(i){if(need(['x']))return;G(i).rf=v('x');home()}
+function fbk(i){F('給回饋・'+G(i).br+' '+G(i).d,[['x','回饋','a']],'sf('+i+')')}
+function sf(i){if(need(['x']))return;G(i).fb.push({r:R,by:R==='m'?'輔導法師':'分會會長',tx:v('x')});home()}
+function cn(){var n=[];vis().forEach(function(c){if(c.sp&&n.indexOf(c.sp)<0)n.push(c.sp)});if(R==='s')n=['王師姊'];
+$(bar()+'<h2>宣講次數</h2>'+(n.length?n.map(function(x){return '<div class="card"><b>'+x+'</b>：累計 '+cnt(x)+' 次</div>'}).join(''):'<p>目前範圍內還沒有宣講員認領。</p>')+'<button onclick="home()">回首頁</button>')}
+function sync(){var m=D.filter(function(c){return c.sp==='王師姊'&&c.rec});S.talks=cnt('王師姊');S.aud=280+(S.ex||0)+m.reduce(function(a,c){return a+c.rec.n},0);S.refl=3+D.filter(function(c){return c.sp==='王師姊'&&c.rf}).length}
+var g0=garden;garden=function(){sync();g0()};
+function gameHome(){$(bar()+'<h1>宣講之路</h1><p class="note">只看自己的成長，不比較。花園資料來自您的宣講紀錄。</p><button class="p" onclick="garden()">🌳 我的福田花園</button><button class="p" onclick="flow(0)">🚶 宣講一日行</button><button class="p" onclick="match()">🏯 認識分會</button>')}
+start();
+</script></body></html>
