@@ -112,6 +112,7 @@ function sendCode_(req) {
   var email = loginEmail_(req.email);
   var c = CacheService.getScriptCache(), key = sign_('mail|' + email), hour = now_().slice(0, 13);
   var code = withLock_(function () {
+    rows_('人員'); rows_('登入申請');   // 先確認試算表可用，再寄信
     if (c.get('cool_' + key)) throw appError_('WAIT', '驗證碼剛剛寄出，請等一分鐘再重新寄送。');
     var mine = Number(c.get('sent_' + hour + key) || 0), all = Number(c.get('codes_' + hour) || 0);
     if (mine >= CODES_PER_EMAIL) throw appError_('WAIT', '這個信箱寄送次數太多，請一小時後再試，或改用其他方式登入。');

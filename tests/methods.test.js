@@ -127,6 +127,9 @@ test('舊試算表執行「建立或更新分頁」後補上新欄位，原資�
   const a = create();
   ok(reg(a, line('U1'), WANG));
   ['人員', '登入申請'].forEach(n => { a.sheets[n].data = a.sheets[n].data.map(r => r.slice(0, a.sheets[n].data[0].indexOf('Google編號'))); });
+  assert.equal(login(a, line('U1')).code, 'SETUP');
+  assert.equal(a.raw({ action: 'sendCode', email: 'a@example.com' }).code, 'SETUP');
+  assert.equal(a.mails.length, 0);
   a.g.setup_();
   assert.equal(ok(login(a, line('U1'))).me.name, '王示範');
   assert.equal(ok(login(a, google(a, '1'))).state, 'new');

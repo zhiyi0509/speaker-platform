@@ -43,16 +43,22 @@ var TABLES = {
 /** 試算表讀寫。每次請求只讀一次同一分頁，寫入後同步更新記憶體內容。 */
 var _tables = {};
 
+/** 程式更新後還沒補上分頁或欄位。告訴管理員該做什麼，不要只說系統忙碌。 */
+function needSetup_(detail) {
+  console.error(detail);
+  return appError_('SETUP', '平台剛更新，還差一個步驟。請管理員到試算表，點「宣講平台」→「1. 建立或更新分頁」。');
+}
+
 function resetDb_() { _tables = {}; }
 
 function table_(name) {
   if (_tables[name]) return _tables[name];
   var sheet = SpreadsheetApp.getActiveSpreadsheet().getSheetByName(name);
-  if (!sheet) throw new Error('找不到分頁：' + name + '，請先執行「建立分頁」');
+  if (!sheet) throw needSetup_('找不到分頁：' + name);
   var values = sheet.getDataRange().getValues();
   var head = values[0].map(String);
   TABLES[name].forEach(function (h) {
-    if (head.indexOf(h) < 0) throw new Error('分頁「' + name + '」缺少欄位：' + h);
+    if (head.indexOf(h) < 0) throw needSetup_('分頁「' + name + '」缺少欄位：' + h);
   });
   var rows = [];
   for (var r = 1; r < values.length; r++) {
@@ -262,6 +268,7 @@ function sendCode_(req) {
   var email = loginEmail_(req.email);
   var c = CacheService.getScriptCache(), key = sign_('mail|' + email), hour = now_().slice(0, 13);
   var code = withLock_(function () {
+    rows_('人員'); rows_('登入申請');   // 先確認試算表可用，再寄信
     if (c.get('cool_' + key)) throw appError_('WAIT', '驗證碼剛剛寄出，請等一分鐘再重新寄送。');
     var mine = Number(c.get('sent_' + hour + key) || 0), all = Number(c.get('codes_' + hour) || 0);
     if (mine >= CODES_PER_EMAIL) throw appError_('WAIT', '這個信箱寄送次數太多，請一小時後再試，或改用其他方式登入。');
